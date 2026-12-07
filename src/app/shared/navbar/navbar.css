@@ -26,6 +26,17 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.account-area a {
+  color: var(--color-forest);
+  font-size: 14px;
+}
+
+.account-area a:focus-visible {
+  outline: 3px solid var(--color-gold);
+  outline-offset: 3px;
 }
 
 .account-avatar {

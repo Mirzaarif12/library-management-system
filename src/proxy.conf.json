@@ -1,6 +1,21 @@
 {
-  "/api/**": {
+  "/api/ExternalAuth/**": {
     "target": "https://localhost:44326",
+    "secure": false,
+    "changeOrigin": true
+  },
+  "/api/UserRoles/**": {
+    "target": "https://localhost:44393",
+    "secure": false,
+    "changeOrigin": true
+  },
+  "/api/Users/**": {
+  "target": "https://localhost:44393",
+  "secure": false,
+  "changeOrigin": true
+  },
+  "/api/**": {
+    "target": "https://localhost:44356",
     "secure": false,
     "changeOrigin": true
   }

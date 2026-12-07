@@ -1,0 +1,76 @@
+<section class="master-page" aria-labelledby="master-title">
+  <nav class="master-tabs" aria-label="Master Data navigation"><a routerLink="/master-data">Back to Master Data</a></nav>
+  <header class="page-header">
+    <div><h2 #pageHeading id="master-title" tabindex="-1">Locations</h2><p>Manage library floors, racks and shelves.</p></div>
+    <div class="actions">
+      <button type="button" [disabled]="loading() || saving() || !canView()" (click)="loadLocations()">Refresh</button>
+      @if (canView() && canCreate()) { <button class="primary" type="button" [disabled]="loading() || saving() || !!error()" (click)="openDialog(null, $event)">Add location</button> }
+    </div>
+  </header>
+  <p class="feedback" role="status">{{ message() }}</p>
+  @if (!canView()) { <p role="alert">You do not have access to location management.</p>
+  } @else if (loading() && !loaded()) { <p role="status">Loading locations...</p>
+  } @else if (error()) { <p role="alert">{{ error() }}</p>
+  } @else {
+    @if (loading()) { <p role="status">Refreshing locations...</p> }
+    <div class="stats" role="group" aria-label="Location statistics" [attr.aria-busy]="loading()">
+      <article><p>Total locations</p><strong>{{ locations().length }}</strong></article>
+      <article><p>Active locations</p><strong>{{ activeCount() }}</strong></article>
+      <article><p>Inactive locations</p><strong>{{ locations().length - activeCount() }}</strong></article>
+    </div>
+    <section class="panel" aria-labelledby="locations-title" [attr.aria-busy]="loading()">
+      <div class="toolbar">
+        <h3 id="locations-title">Library locations</h3>
+        <div class="controls">
+          <label>Search<input type="search" placeholder="Floor, rack or shelf" [value]="search()" (input)="setSearch($event)" /></label>
+          <label>Status<select [value]="statusFilter()" (change)="setStatus($event)"><option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+        </div>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Library locations table">
+        <table>
+          <caption class="visually-hidden">Library locations and available status actions</caption>
+          <thead><tr><th scope="col">No.</th><th scope="col">Floor</th><th scope="col">Rack</th><th scope="col">Shelf</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead>
+          <tbody>
+            @for (item of filteredLocations(); track item.id; let index = $index) {
+              <tr>
+                <td>{{ index + 1 }}</td><th scope="row">{{ item.floor }}</th><td>{{ item.rack }}</td><td>{{ item.shelf }}</td>
+                <td><span class="badge" [class.inactive]="!item.isActive">{{ item.isActive ? 'Active' : 'Inactive' }}</span></td>
+                <td>{{ item.createdTime | date:'dd MMM yyyy' }}</td><td>{{ item.updatedTime ? (item.updatedTime | date:'dd MMM yyyy') : '—' }}</td>
+                <td>@if (canEdit()) {
+                  <button type="button" [disabled]="loading() || saving()" [class.warning]="item.isActive" [attr.aria-label]="(item.isActive ? 'Deactivate' : 'Activate') + ' floor ' + item.floor + ', rack ' + item.rack + ', shelf ' + item.shelf" (click)="openDialog(item, $event)">{{ item.isActive ? 'Deactivate' : 'Activate' }}</button>
+                } @else { <span>View only</span> }</td>
+              </tr>
+            } @empty { <tr><td class="empty" colspan="8">No locations match your filter.</td></tr> }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  }
+</section>
+
+<dialog #locationDialog aria-labelledby="location-dialog-title" (cancel)="onCancel($event)" (close)="onClose()">
+  <h3 id="location-dialog-title" tabindex="-1">{{ selected() ? 'Change location status' : 'Add location' }}</h3>
+  <p class="dialog-error" role="alert">{{ dialogError() }}</p>
+  <form (submit)="$event.preventDefault(); save()" [attr.aria-busy]="saving()">
+    @if (selected(); as item) {
+      <p>{{ item.isActive ? 'Deactivate' : 'Activate' }} floor <strong>{{ item.floor }}</strong>, rack <strong>{{ item.rack }}</strong>, shelf <strong>{{ item.shelf }}</strong>?</p>
+      @if (item.isActive) { <p>Move available, held, borrowed and damaged copies before deactivating this location.</p> }
+    } @else {
+      @for (field of fields; track field.name) {
+        <div class="location-field">
+          <label [for]="'location-' + field.name">{{ field.label }}</label>
+          <input [id]="'location-' + field.name" [formField]="locationForm[field.name]" [readOnly]="saving()" [attr.aria-describedby]="field.name + '-errors'" />
+          <div [id]="field.name + '-errors'" role="status">
+            @if (locationForm[field.name]().touched()) {
+              @for (error of locationForm[field.name]().errors(); track $index) { <p class="validation-error">{{ error.message }}</p> }
+            }
+          </div>
+        </div>
+      }
+    }
+    <footer class="actions">
+      <button type="button" [disabled]="saving()" (click)="closeDialog()">Cancel</button>
+      <button class="primary" type="submit" [disabled]="saving() || !!error()">{{ saving() ? 'Saving...' : selected() ? 'Confirm status change' : 'Save location' }}</button>
+    </footer>
+  </form>
+</dialog>

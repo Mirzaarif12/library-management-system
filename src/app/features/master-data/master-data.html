@@ -1,0 +1,24 @@
+<section class="master-page" aria-labelledby="master-title">
+  <header class="page-header">
+    <div><h2 id="master-title">Master Data</h2><p>Choose the library records you want to manage.</p></div>
+  </header>
+  <div class="master-grid">
+    @if (canViewMaterialTypes()) {
+      <section class="master-card" aria-labelledby="material-card-title">
+        <h3 id="material-card-title">Material types</h3>
+        <p>Maintain catalogue classifications and their active status.</p>
+        <a class="master-link" routerLink="/master-data/material-types">Manage material types</a>
+      </section>
+    }
+    @if (canViewLocations()) {
+      <section class="master-card" aria-labelledby="location-card-title">
+        <h3 id="location-card-title">Locations</h3>
+        <p>Maintain library floors, racks, shelves and their active status.</p>
+        <a class="master-link" routerLink="/master-data/locations">Manage locations</a>
+      </section>
+    }
+  </div>
+  @if (!canViewMaterialTypes() && !canViewLocations()) {
+    <p role="status">Your account has no access to these Master Data sections.</p>
+  }
+</section>

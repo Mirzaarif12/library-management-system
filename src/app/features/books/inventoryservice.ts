@@ -1,3 +1,7 @@
+import { HttpClient } from '@angular/common/http';
+import { environment } from '../../../environments/environment';
+import type { ApiResponse } from '../../models/book';
+import type { ApiInventoryAdjustment, ChangeCopyStatusRequest, RelocateCopyRequest } from '../../models/inventory-adjustment';
 import { Service, afterNextRender, effect, inject, signal } from '@angular/core';
 import type { InventoryAdjustment, InventoryAdjustmentReason } from '../../models/inventory-adjustment';
 import { AuthService } from '../auth/authservice';
@@ -17,6 +21,23 @@ interface AdjustmentRequest {
 
 @Service()
 export class InventoryService {
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = `${environment.libraryApiBaseUrl}/InventoryAdjustment`;
+
+  getInventoryAdjustments(bookCopyId?: number) {
+    return this.http.get<ApiResponse<ApiInventoryAdjustment[]>>(`${this.apiUrl}/GetInventoryAdjustments`, {
+      params: bookCopyId === undefined ? {} : { bookCopyId },
+    });
+  }
+  relocateBookCopy(request: RelocateCopyRequest) {
+    return this.http.post<ApiResponse<null>>(`${this.apiUrl}/RelocateBookCopy`, request);
+  }
+  changeBookCopyStatus(request: ChangeCopyStatusRequest) {
+    return this.http.post<ApiResponse<null>>(`${this.apiUrl}/ChangeBookCopyStatus`, request);
+  }
+
+  // Local methods remain for screens awaiting migration.
+
   private readonly authService = inject(AuthService);
   private readonly bookService = inject(BookService);
   private readonly storageReady = signal(false);

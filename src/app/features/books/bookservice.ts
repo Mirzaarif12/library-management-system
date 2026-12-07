@@ -1,37 +1,95 @@
-import { Service, afterNextRender, effect, signal } from '@angular/core';
-import type{ Book } from '../../models/book';
+import { Service, afterNextRender, effect, signal, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import type{ Book, GetBooksResponse, GetBookCopiesResponse, GetMaterialTypesResponse, SaveBookResponse, CreateBookRequest, UpdateBookRequest, CreateBookCopyRequest, GetLocationsResponse, SaveBookCopyResponse, ApiResponse, ApiLocation } from '../../models/book';
+import { environment } from '../../../environments/environment';
 
 @Service()
 export class BookService {
-// Signal to indicate whether the storage is ready
- private readonly storageReady = signal(false);
+
+  private readonly http = inject(HttpClient);
+  private readonly apiBaseUrl = environment.libraryApiBaseUrl;
+
+  // Retrieve book information from the library backend.
+  getBooks() { return this.http.get<GetBooksResponse>(`${this.apiBaseUrl}/Book/GetBooks`);}
+
+  // Retrieve physical copies for calculating catalogue availability.
+  getBookCopies() {return this.http.get<GetBookCopiesResponse>(`${this.apiBaseUrl}/BookCopy/GetBookCopies`);}
+
+  // Retrieve material types for catalogue labels and book forms.
+  getMaterialTypes() {return this.http.get<GetMaterialTypesResponse>(`${this.apiBaseUrl}/MaterialType/GetMaterialType`,);}
+
+  // Create a new material type in the backend.
+  createMaterialType(name: string) {
+    return this.http.post<ApiResponse<null>>(`${this.apiBaseUrl}/MaterialType/CreateMaterialType`,{ name: name.trim() });
+  }
+
+  // Update an existing material type in the backend.
+  updateMaterialType(id: number, name: string) {
+    return this.http.post<ApiResponse<null>>(`${this.apiBaseUrl}/MaterialType/UpdateMaterialType`,{ id, name: name.trim() });
+  }
+    
+  // Set the status of a material type.
+  setMaterialTypeStatus(id: number, isActive: boolean) {
+    return this.http.post<ApiResponse<null>>(`${this.apiBaseUrl}/MaterialType/SetMaterialTypeStatus`,{ id, isActive },);
+  }
+  
+  // Save a new book record in the backend.
+  createBook(request: CreateBookRequest) {
+    return this.http.post<SaveBookResponse>(`${this.apiBaseUrl}/Book/CreateBook`, request);
+  }
+
+  // Update an existing book through the backend.
+  updateBook(request: UpdateBookRequest) {
+    return this.http.post<SaveBookResponse>( `${this.apiBaseUrl}/Book/UpdateBook`, request );
+  }
+
+  // Retrieve locations for displaying names and selecting a destination.
+  getLocations() {
+    return this.http.get<GetLocationsResponse>( `${this.apiBaseUrl}/Location/GetLocations` );
+  }
+  
+  createLocation(location: Pick<ApiLocation, 'floor' | 'rack' | 'shelf'>) {
+    return this.http.post<ApiResponse<null>>(`${this.apiBaseUrl}/Location/CreateLocation`,
+    {floor: location.floor.trim(), rack: location.rack.trim(), shelf: location.shelf.trim()});
+  }
+  
+  // Set the status of a location.
+  setLocationStatus(id: number, isActive: boolean) {
+    return this.http.post<ApiResponse<null>>(`${this.apiBaseUrl}/Location/SetLocationStatus`, { id, isActive });
+  }
+
+  // Register one physical copy of an existing book.
+  createBookCopy(request: CreateBookCopyRequest) {
+    return this.http.post<SaveBookCopyResponse>( `${this.apiBaseUrl}/BookCopy/CreateBookCopy`, request );
+  }
+
+  // Signal to indicate whether the storage is ready 
+  private readonly storageReady = signal(false);
  
     constructor() {
-    afterNextRender(() => {
-        try {
-        const saved = localStorage.getItem('library-books');
+      afterNextRender(() => {
+          try {
+          const saved = localStorage.getItem('library-books');
 
-        if (saved) {
-            const parsed: unknown = JSON.parse(saved);
+          if (saved) {
+              const parsed: unknown = JSON.parse(saved);
 
-            if (Array.isArray(parsed)) {
-            this.books.set(parsed as Book[]);
-            }
-        }
-        } catch {
-        // Keep the sample books if saved data can't be read.
-        } finally {
-        this.storageReady.set(true);
-        }
-    });
+              if (Array.isArray(parsed)) {this.books.set(parsed as Book[]);}
+          }
+          } catch {
+          // Keep the sample books if saved data can't be read.
+          } finally {
+          this.storageReady.set(true); 
+          }
+      });
 
-    effect(() => {
-        if (!this.storageReady()) return;
+      effect(() => {
+          if (!this.storageReady()) return;
 
-        localStorage.setItem('library-books', JSON.stringify(this.books()));
-    });
+          localStorage.setItem('library-books', JSON.stringify(this.books()));
+      });
     }
-
+    
    readonly books = signal<Book[]>([
     {
       id: 'BK-001',
@@ -105,5 +163,5 @@ export class BookService {
       totalCopies: 5,
       availableCopies: 5,
     },
-  ]);
+  ]); 
 }

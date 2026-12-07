@@ -1,3 +1,7 @@
+import { HttpClient } from '@angular/common/http';
+import { environment } from '../../../environments/environment';
+import type { ApiResponse } from '../../models/book';
+import type { ApiBorrowing, CreateBorrowingRequest, ReturnBorrowingRequest, ReturnBorrowingResult } from '../../models/borrowing';
 import { Service, afterNextRender, effect, signal, inject } from '@angular/core';
 import type { Borrowing, DamageSeverity } from '../../models/borrowing';
 import {BookService} from '../books/bookservice';
@@ -12,6 +16,24 @@ const CHARGE_PAYMENT_PERIOD_DAYS = 60;
 
 @Service()
 export class BorrowingService {
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = `${environment.libraryApiBaseUrl}/Borrowing`;
+
+  getBorrowings() {
+    return this.http.get<ApiResponse<ApiBorrowing[]>>(`${this.apiUrl}/GetBorrowings`);
+  }
+
+  createBorrowing(request: CreateBorrowingRequest) {
+    return this.http.post<ApiResponse<null>>(`${this.apiUrl}/CreateBorrowing`, request);
+  }
+
+  returnBorrowing(request: ReturnBorrowingRequest) {
+    return this.http.post<ApiResponse<ReturnBorrowingResult>>(
+      `${this.apiUrl}/ReturnBorrowing`, request,
+    );
+  }
+
+  // Remaining methods support pages still awaiting backend migration.
   private readonly storageReady = signal(false);
   private readonly bookService = inject(BookService);
   private readonly memberService = inject(MemberService);
@@ -68,11 +90,7 @@ export class BorrowingService {
     if (!book) return 'Book not found.';
     if (book.availableCopies < 1) return 'No copies of this book are available.';
 
-    const activeLoans = this.borrowings().filter(
-      (loan) =>
-        loan.memberId === memberId &&
-        this.isActiveLoan(loan),
-    ).length;
+    const activeLoans = this.borrowings().filter((loan) => loan.memberId === memberId && this.isActiveLoan(loan)).length;
 
     if (activeLoans >= member.borrowingLimit) {
       return `This member has reached the limit of ${member.borrowingLimit} books.`;
@@ -100,13 +118,7 @@ export class BorrowingService {
 
     this.borrowings.update((loans) => [...loans, newLoan]);
 
-    this.bookService.books.update((books) =>
-      books.map((item) =>
-        item.id === bookId
-          ? { ...item, availableCopies: item.availableCopies - 1 }
-          : item,
-      ),
-    );
+    this.bookService.books.update((books) => books.map((item) => item.id === bookId ? { ...item, availableCopies: item.availableCopies - 1 } : item,));
 
     return null;
   }
@@ -125,9 +137,7 @@ export class BorrowingService {
 
     if (!loan) return 'Loan record not found.';
     if (!this.isActiveLoan(loan)) {
-      return loan.lostAt != null
-        ? 'This book has already been marked as lost.'
-        : 'This book has already been returned.';
+      return loan.lostAt != null ? 'This book has already been marked as lost.' : 'This book has already been returned.';
     }
 
     const returnedAt = this.toDateString(new Date());
@@ -138,39 +148,13 @@ export class BorrowingService {
 
     if (lateFine > 0) {
       const paymentDueDate = new Date(`${returnedAt}T00:00:00`);
-      paymentDueDate.setDate(
-        paymentDueDate.getDate() + CHARGE_PAYMENT_PERIOD_DAYS,
-      );
+      paymentDueDate.setDate(paymentDueDate.getDate() + CHARGE_PAYMENT_PERIOD_DAYS);
 
-      this.chargeService.createLateReturnCharge(
-        loan.memberId,
-        loan.id,
-        loan.bookId,
-        lateFine,
-        this.toDateString(paymentDueDate),
-      );
-    }
-    this.borrowings.update((loans) =>
-      loans.map((item) =>
-        item.id === borrowingId
-  ? { ...item, returnedAt, returnCondition: 'good' as const }
-  : item,
-      ),
-    );
+      this.chargeService.createLateReturnCharge(loan.memberId, loan.id, loan.bookId, lateFine, this.toDateString(paymentDueDate),);}
+      this.borrowings.update((loans) => loans.map((item) => item.id === borrowingId ? { ...item, returnedAt, returnCondition: 'good' as const } : item));
 
     this.bookService.books.update((books) =>
-      books.map((book) =>
-        book.id === loan.bookId
-          ? {
-              ...book,
-              availableCopies: Math.min(
-                book.totalCopies,
-                book.availableCopies + 1,
-              ),
-            }
-          : book,
-      ),
-    );
+      books.map((book) => book.id === loan.bookId ? {...book,availableCopies: Math.min(book.totalCopies, book.availableCopies + 1)} : book));
 
     return null;
   }
@@ -206,11 +190,7 @@ export class BorrowingService {
       }
 
       if (
-        this.chargeService.charges().some(
-          (charge) =>
-            charge.borrowingId === loan.id &&
-            charge.reason === 'borrower-damaged-book',
-        )
+        this.chargeService.charges().some((charge) => charge.borrowingId === loan.id && charge.reason === 'borrower-damaged-book')
       ) {
         return 'A damage charge already exists for this loan.';
       }
@@ -222,49 +202,27 @@ export class BorrowingService {
       quantity: 1,
       note: note.trim(),
       borrowingId: loan.id,
-      memberId: loan.memberId,
-      damageSeverity: severity,
-      borrowerResponsible,
+      memberId: loan.memberId,    damageSeverity: severity, borrowerResponsible,
     });
 
     if (adjustmentError) return adjustmentError;
 
     const returnedAt = this.toDateString(new Date());
     const paymentDueDate = new Date(`${returnedAt}T00:00:00`);
-    paymentDueDate.setDate(
-      paymentDueDate.getDate() + CHARGE_PAYMENT_PERIOD_DAYS,
-    );
+    paymentDueDate.setDate(paymentDueDate.getDate() + CHARGE_PAYMENT_PERIOD_DAYS);
     const paymentDueAt = this.toDateString(paymentDueDate);
 
     if (borrowerResponsible) {
-      this.chargeService.createDamageCharge(
-        loan.memberId,
-        loan.id,
-        loan.bookId,
-        severity,
-        book.replacementCost,
-        paymentDueAt,
-      );
+      this.chargeService.createDamageCharge(loan.memberId, loan.id, loan.bookId, severity, book.replacementCost, paymentDueAt);
     }
 
     const completedLoan: Borrowing = {
-      ...loan,
-      returnedAt,
-      returnCondition: 'damaged',
-      damageSeverity: severity,
-      borrowerResponsible,
-      repairCompletedAt: severity === 'moderate' ? null : undefined,
+      ...loan, returnedAt, returnCondition: 'damaged', damageSeverity: severity, borrowerResponsible, repairCompletedAt: severity === 'moderate' ? null : undefined,
     };
 
     const lateFine = this.fineAmount(completedLoan);
     if (lateFine > 0) {
-      this.chargeService.createLateReturnCharge(
-        loan.memberId,
-        loan.id,
-        loan.bookId,
-        lateFine,
-        paymentDueAt,
-      );
+      this.chargeService.createLateReturnCharge(loan.memberId, loan.id, loan.bookId, lateFine, paymentDueAt);
     }
 
     this.borrowings.update((loans) =>
@@ -308,11 +266,7 @@ export class BorrowingService {
     const repairCompletedAt = this.toDateString(new Date());
 
     this.borrowings.update((loans) =>
-      loans.map((item) =>
-        item.id === borrowingId
-          ? { ...item, repairCompletedAt }
-          : item,
-      ),
+      loans.map((item) => item.id === borrowingId ? { ...item, repairCompletedAt } : item),
     );
 
     return null;
@@ -321,11 +275,8 @@ export class BorrowingService {
   lateDays(loan: Borrowing): number {
   const endDate = loan.returnedAt ?? loan.lostAt ?? this.toDateString(new Date());
 
-  return Math.max(
-      0,
-      this.dayNumber(endDate) - this.dayNumber(loan.dueAt),
-    );
-  }
+  return Math.max(0, this.dayNumber(endDate) - this.dayNumber(loan.dueAt));
+}
 
   fineAmount(loan: Borrowing): number {
     return this.lateDays(loan) * FINE_PER_DAY_RM;
@@ -365,25 +316,15 @@ export class BorrowingService {
     const lostAt = this.toDateString(new Date());
 
     this.borrowings.update((loans) =>
-      loans.map((item) =>
-        item.id === borrowingId ? { ...item, lostAt } : item,
-      ),
+      loans.map((item) => item.id === borrowingId ? { ...item, lostAt } : item),
     );
 
-    this.chargeService.createReplacementCharge(
-      loan.memberId,
-      loan.id,
-      book.id,
-      book.replacementCost,
-      paymentDueAt,
-    );
+    this.chargeService.createReplacementCharge(loan.memberId, loan.id, book.id, book.replacementCost, paymentDueAt);
 
     return null;
   }
   isActiveLoan(loan: Borrowing): boolean {
-    return (
-      loan.returnedAt === null &&
-      (loan.lostAt === null || loan.lostAt === undefined)
+    return (loan.returnedAt === null && (loan.lostAt === null || loan.lostAt === undefined)
     );
   }
 }

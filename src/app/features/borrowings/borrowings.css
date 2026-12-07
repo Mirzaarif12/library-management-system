@@ -3,6 +3,30 @@
   color: var(--color-text);
 }
 
+.page-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.secondary-button { min-height: 44px; padding: 10px 18px; border: 1px solid #d5ccbb; border-radius: 9px; color: #18382e; background: #fffdf8; font: inherit; font-weight: 700; cursor: pointer; }
+.loan-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
+.summary-card { display: flex; flex-direction: column; gap: 8px; padding: 22px; border: 1px solid #ded7c9; border-top: 3px solid #38634e; border-radius: 12px; background: #fffdf8; }
+.summary-card strong { font-size: 2rem; line-height: 1; }
+.summary-card small { color: #4d5d55; }
+.summary-card.due { border-top-color: #996314; background: #fff8e9; }
+.summary-card.late { border-top-color: #aa3830; background: #fff1ee; }
+.checkout-help { color: #4d5d55; font-size: .9rem; line-height: 1.6; }
+.checkout-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; align-items: start; gap: 16px; margin: 20px 0 4px; border: 0; padding: 0; min-width: 0; }
+.checkout-fields .primary-button { margin-top: 23px; min-height: 44px; }
+.checkout-fields .select-shell select { padding-left: 12px; min-height: 44px; }
+.field small { display: block; margin-top: 8px; line-height: 1.5; color: #4d5d55; }
+.field small.field-error { color: #a52b24; }
+.error-message, .warning-message { padding: 14px 16px; border-radius: 9px; line-height: 1.6; }
+.error-message { color: #942b25; border: 1px solid #e1b0aa; background: #fff0ee; }
+.warning-message { color: #754607; border: 1px solid #dec18a; background: #fff5df; }
+.status-message:empty { display: none; }
+.status-message:not(:empty) { color: #18382e; border: 1px solid #b8cfbf; background: #eaf3ec; padding: 14px 16px; border-radius: 9px; }
+button:disabled { opacity: .65; cursor: default; }
+.table-wrap:focus-visible { outline: 3px solid #96631d; outline-offset: -3px; }
+@media (max-width: 900px) { .checkout-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } .checkout-fields .primary-button { margin-top: 0; } }
+@media (max-width: 600px) { .loan-summary, .checkout-fields { grid-template-columns: minmax(0, 1fr); } }
+
 .borrowings-page {
   width: min(100%, 1440px);
   margin-inline: auto;

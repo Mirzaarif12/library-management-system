@@ -1,0 +1,79 @@
+:host { display: block; color: #20382e; }
+.inventory-page { width: min(100%, 1440px); margin-inline: auto; }
+.page-header, .toolbar, .controls, .row-actions, .table-footer, .table-footer nav, .dialog-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.page-header, .toolbar, .table-footer { justify-content: space-between; }
+.page-header { margin-bottom: 24px; }
+.page-header h2 { margin: 0; font-size: clamp(2rem, 4vw, 3rem); }
+.eyebrow { margin: 0 0 8px; color: #795217; font-size: .75rem; letter-spacing: .15em; font-weight: 800; }
+p { line-height: 1.6; }
+h3 { margin: 0 0 8px; }
+.card { background: #fffdf8; border: 1px solid #ded7c9; border-radius: 14px; padding: clamp(16px, 2vw, 24px); margin-bottom: 24px; box-shadow: 0 8px 28px rgb(29 40 35 / 4%); }
+button, input, select, textarea { font: inherit; box-sizing: border-box; min-height: 44px; border: 1px solid #aaa193; border-radius: 8px; padding: 10px 14px; color: #20382e; background: white; }
+button { cursor: pointer; font-weight: 700; background: #fffdf8; }
+button:disabled { opacity: .65; cursor: default; }
+:focus-visible { outline: 3px solid #96631d; outline-offset: 3px; }
+.primary { color: white; border-color: #18382e; background: #18382e; }
+.damage-button { color: #754607; border-color: #c69a51; background: #fff3d6; }
+.loss-button { color: #942b25; border-color: #ce8981; background: #fff0ee; }
+.row-actions { flex-wrap: nowrap; gap: 6px; }
+.row-actions button { padding-inline: 10px; font-size: .8rem; }
+.toolbar { margin-bottom: 20px; }
+.toolbar p { margin: 0; color: #4d5d55; }
+.table-wrap { overflow-x: auto; }
+.table-wrap:focus-visible { outline-offset: -3px; }
+table { width: 100%; min-width: 950px; border-collapse: collapse; text-align: left; }
+th, td { padding: 14px 12px; border-bottom: 1px solid #e5dfd3; font-size: .85rem; }
+th { background: #f0ede4; white-space: nowrap; }
+.barcode { display: block; margin-top: 5px; color: #4d5d55; }
+.badge { display: inline-block; padding: 6px 10px; border-radius: 20px; background: #e1eee5; color: #18382e; white-space: nowrap; font-size: .8rem; font-weight: 700; }
+.badge.overdue { color: #942b25; background: #ffe9e5; }
+.empty { text-align: center; padding-block: 30px; }
+.table-footer { margin-top: 16px; font-size: .85rem; }
+.success-message, .warning-message, .error-message { padding: 14px 16px; border: 1px solid; border-radius: 9px; line-height: 1.6; }
+.success-message { color: #18382e; background: #eaf3ec; border-color: #b8cfbf; }
+.warning-message { color: #754607; background: #fff5df; border-color: #dec18a; }
+.error-message { color: #942b25; background: #fff0ee; border-color: #dfa8a1; }
+.assessment-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.assessment-grid > div { padding: 18px; border-radius: 9px; background: #f1eee5; }
+dt { font-size: .85rem; } dd { margin: 10px 0 0; font-size: 1.25rem; font-weight: 750; }
+.assessment-grid .damage-tone { color: #754607; background: #fff3d6; }
+.assessment-grid .loss-tone { color: #942b25; background: #fff0ee; }
+.assessment-grid .total-tone { color: #18382e; background: #e1eee5; }
+.inventory-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); border: 1px solid #dcd4c6; border-top: 5px solid #38634e; border-radius: 16px; padding: 0; color: #20382e; background: #fffdf8; box-shadow: 0 24px 80px rgb(15 35 26 / 25%); overflow-y: auto; overscroll-behavior: contain; }
+.inventory-dialog::backdrop { background: rgb(18 32 25 / 48%); backdrop-filter: blur(5px); }
+.damage-dialog { border-top-color: #a76b13; }
+.loss-dialog { border-top-color: #b23b32; }
+.dialog-header { padding: 24px 26px 16px; border-bottom: 1px solid #e5dfd3; }
+.dialog-header h2 { margin: 0; font-size: 1.7rem; }
+.dialog-header p:last-child { color: #4d5d55; margin-bottom: 0; }
+.dialog-body { padding: 20px 26px; }
+.selected-copy { display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 8px; background: #edf3ee; margin-bottom: 20px; }
+.damage-dialog .selected-copy { background: #fff3d6; }
+.loss-dialog .selected-copy { background: #fff0ee; }
+.selected-copy span { font-size: .9rem; }
+fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+label { display: flex; flex-direction: column; gap: 8px; font-size: .9rem; font-weight: 650; }
+fieldset > label, .fields { margin-bottom: 16px; }
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+input, select, textarea { width: 100%; }
+textarea { resize: vertical; }
+.dialog-footer { position: sticky; bottom: 0; justify-content: flex-end; padding: 18px 26px; border-top: 1px solid #e5dfd3; background: #fffdf8; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 700px) { .assessment-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fields { grid-template-columns: minmax(0, 1fr); } .controls, .controls label { width: 100%; } .dialog-header, .dialog-body, .dialog-footer { padding-inline: 18px; } }
+@media (max-width: 380px) { .assessment-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.inventory-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin: 0 0 24px; }
+.inventory-summary > div { padding: 22px; border: 1px solid #ded7c9; border-top: 3px solid #38634e; border-radius: 14px; background: #fffdf8; }
+.inventory-summary dt { display: flex; align-items: center; gap: 10px; font-weight: 650; }
+.inventory-summary svg { width: 26px; height: 26px; flex-shrink: 0; color: #246348; }
+.inventory-summary dd { font-size: 2rem; margin-top: 18px; }
+.inventory-summary .damage-tone { border-top-color: #a76b13; background: #fff8e9; }
+.inventory-summary .damage-tone svg { color: #81530d; }
+.row-actions { flex-wrap: wrap; }
+.history-dialog { width: min(1140px, calc(100vw - 32px)); }
+.history-wrap { max-height: 45dvh; overflow: auto; }
+.history-wrap thead { position: sticky; top: 0; z-index: 1; }
+.history-wrap table { min-width: 950px; }
+.history-notes { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; min-width: 180px; max-width: 360px; }
+td small { display: block; margin-top: 6px; color: #4d5d55; }
+@media (max-width: 700px) { .inventory-summary { grid-template-columns: minmax(0, 1fr); } }

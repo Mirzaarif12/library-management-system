@@ -1,122 +1,90 @@
-<main class="borrowings-page">
+<section class="borrowings-page" aria-labelledby="borrowings-title" [attr.aria-busy]="loading() || saving()">
   <header class="page-header">
-    <p class="eyebrow">CIRCULATION</p>
-    <h2>Borrowings</h2>
-    <p class="subtitle">Check out books and review active loans.</p>
+    <div><p class="eyebrow">CIRCULATION</p><h2 id="borrowings-title">Borrowings</h2><p class="subtitle">Check out physical copies and review active loans.</p></div>
+    <button class="secondary-button" type="button" (click)="load()" [disabled]="loading() || saving()">Refresh</button>
   </header>
-
-  <section class="checkout-panel" aria-labelledby="checkout-title">
-    <div class="panel-heading">
-      <span class="section-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 5c-2.5-2-5.5-2.5-9-2v14c3.5-.5 6.5 0 9 2 2.5-2 5.5-2.5 9-2V3c-3.5-.5-6.5 0-9 2Z" /><path d="M12 5v14" /></svg>
-      </span>
-      <h3 id="checkout-title">Check out a book</h3>
+  <p role="status" class="status-message">{{ feedback() }}</p>
+  @if (loading()) { <p role="status">Loading borrowings and checkout details...</p> }
+  @if (error()) { <p class="error-message" role="alert">{{ error() }}</p> }
+  @if (lookupError()) { <p class="warning-message" role="status">{{ lookupError() }}</p> }
+  @if (!loading() && !error()) {
+    <div class="loan-summary" aria-label="Active loan overview">
+      <div class="summary-card"><span>Active loans</span><strong>{{ activeLoans().length }}</strong><small>Currently checked out</small></div>
+      <div class="summary-card due"><span>Due soon</span><strong>{{ dueSoonCount() }}</strong><small>Today through the next 3 days</small></div>
+      <div class="summary-card late"><span>Overdue</span><strong>{{ overdueCount() }}</strong><small>Past the due date</small></div>
     </div>
+  }
 
-    <form class="checkout-form" [formGroup]="loanForm" (ngSubmit)="submitBorrowing()">
-      <div class="field">
-        <label for="checkout-member">Member</label>
-        <div class="select-shell">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="12" cy="7" r="4" /><path d="M4 20v-1.5C4 15.5 7.6 14 12 14s8 1.5 8 4.5V20H4Z" /></svg>
-          <select id="checkout-member" formControlName="memberId" [attr.aria-invalid]="loanForm.controls.memberId.touched && loanForm.controls.memberId.invalid ? true : null" [attr.aria-describedby]="loanForm.controls.memberId.touched && loanForm.controls.memberId.invalid ? 'member-error' : null">
-            <option value="">Choose a member</option>
-            @for (member of members(); track member.id) {
-              @if (member.status === 'active') {
-                <option [value]="member.id">{{ member.name }} ({{ member.id }})</option>
-              }
-            }
-          </select>
-        </div>
-        @if (loanForm.controls.memberId.touched && loanForm.controls.memberId.invalid) {
-          <small class="field-error" id="member-error">Choose a member.</small>
-        }
-      </div>
-
-      <div class="field">
-        <label for="checkout-book">Available book</label>
-        <div class="select-shell">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5c-2.5-2-5.5-2.5-9-2v14c3.5-.5 6.5 0 9 2 2.5-2 5.5-2.5 9-2V3c-3.5-.5-6.5 0-9 2Z" /><path d="M12 5v14" /></svg>
-          <select id="checkout-book" formControlName="bookId" [attr.aria-invalid]="loanForm.controls.bookId.touched && loanForm.controls.bookId.invalid ? true : null" [attr.aria-describedby]="loanForm.controls.bookId.touched && loanForm.controls.bookId.invalid ? 'book-error' : null">
-            <option value="">Choose a book</option>
-            @for (book of availableBooks(); track book.id) {
-              <option [value]="book.id">{{ book.title }} ({{ book.availableCopies }} available)</option>
-            }
-          </select>
-        </div>
-        @if (loanForm.controls.bookId.touched && loanForm.controls.bookId.invalid) {
-          <small class="field-error" id="book-error">Choose a book.</small>
-        }
-      </div>
-
-      <button class="primary-button" type="submit">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 8h13l-3-3M17 8l-3 3M20 16H7l3-3M7 16l3 3" /></svg>
-        Check out book
-      </button>
-    </form>
-  </section>
-
-  @if (feedback()) {
-    <p class="feedback-message" role="status">{{ feedback() }}</p>
+  @if (canCreate()) {
+    <section class="checkout-panel" aria-labelledby="checkout-title">
+      <div class="panel-heading"><h3 id="checkout-title">Check out a book</h3></div>
+      <p class="checkout-help">Select the member and the copy barcode. The current library policy sets the due date.</p>
+      @if (!canLoadChoices()) { <p class="warning-message">Checkout requires access to the catalogue, physical copies and library member records. Ask your administrator to review your permissions.</p> }
+      @if (checkoutError()) { <p class="error-message" role="alert">{{ checkoutError() }}</p> }
+      <form (submit)="$event.preventDefault(); submitBorrowing()">
+        <fieldset class="checkout-fields" [disabled]="!canIssue()">
+          <legend class="visually-hidden">Checkout details</legend>
+          <div class="field">
+            <label for="checkout-member">Member</label>
+            <div class="select-shell">
+              <select id="checkout-member" [formField]="loanForm.borrowerId" aria-describedby="member-help">
+                <option value="">Choose a member</option>
+                @for (member of members(); track member.id) { <option [value]="member.id">{{ member.name }}</option> }
+              </select>
+            </div>
+            <small id="member-help">Active teachers and students with no library suspension.</small>
+            @if (loanForm.borrowerId().touched() && loanForm.borrowerId().invalid()) { <small class="field-error">Choose a member.</small> }
+          </div>
+          <div class="field">
+            <label for="checkout-copy">Available physical copy</label>
+            <div class="select-shell">
+              <select id="checkout-copy" [formField]="loanForm.bookCopyId" aria-describedby="copy-help">
+                <option value="">Choose a copy</option>
+                @for (copy of availableCopies(); track copy.id) { <option [value]="copy.id">{{ copy.title }} — {{ copy.barcode }}</option> }
+              </select>
+            </div>
+            <small id="copy-help">Match the barcode to the book being handed over.</small>
+            @if (loanForm.bookCopyId().touched() && loanForm.bookCopyId().invalid()) { <small class="field-error">Choose a physical copy.</small> }
+          </div>
+          <button class="primary-button" type="submit" [disabled]="!canIssue() || !members().length || !availableCopies().length">{{ saving() ? 'Checking out...' : 'Check out book' }}</button>
+        </fieldset>
+      </form>
+      @if (!loading() && canIssue() && !members().length) { <p role="status">No eligible members are available.</p> }
+      @if (!loading() && canIssue() && !availableCopies().length) { <p role="status">No available copies were found.</p> }
+    </section>
   }
 
   <section class="loans-panel" aria-labelledby="active-loans-title">
     <div class="loans-toolbar">
-      <div class="panel-heading">
-        <span class="section-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M4 7h13l-3-3M17 7l-3 3M20 17H7l3-3M7 17l3 3" /></svg></span>
-        <div>
-          <h3 id="active-loans-title">Active loans</h3>
-          <p>Books currently checked out</p>
-        </div>
-      </div>
+      <div class="panel-heading"><div><h3 id="active-loans-title">Active loans</h3><p>Search by member, book, barcode or loan number.</p></div></div>
       <div class="table-controls">
-        <label class="search-control">
-          <span class="visually-hidden">Search active loans by member, book, or loan ID</span>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5" /></svg>
-          <input type="search" placeholder="Search by member, book title, or loan ID..." [value]="loanSearch()" (input)="setLoanSearch($event)" />
-        </label>
-        <label class="filter-control">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 5h18l-7 8v5l-4 2v-7L3 5Z" /></svg>
-          <span>Filter</span>
-          <select aria-label="Filter active loans by status" [value]="loanStatusFilter()" (change)="setLoanStatusFilter($event)">
-            <option value="all">All loans</option>
-            <option value="on-loan">On loan</option>
-            <option value="due-soon">Due within 3 days</option>
-            <option value="overdue">Overdue</option>
-          </select>
-        </label>
+        <label class="search-control"><span class="visually-hidden">Search active loans</span><input type="search" placeholder="Search active loans..." [value]="loanSearch()" (input)="setLoanSearch($event)" /></label>
+        <label class="filter-control"><span>Show</span><select aria-label="Filter active loans" [value]="loanStatusFilter()" (change)="setLoanStatusFilter($event)"><option value="all">All loans</option><option value="on-loan">On loan</option><option value="due-soon">Due within 3 days</option><option value="overdue">Overdue</option></select></label>
       </div>
     </div>
-
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Active loans table">
       <table class="loans-table">
         <caption class="visually-hidden">Active book loans</caption>
-        <thead><tr><th scope="col">No.</th><th scope="col">Loan ID</th><th scope="col">Member</th><th scope="col">Book</th><th scope="col">Loan date</th><th scope="col">Due date</th><th scope="col">Days left</th><th scope="col">Status</th></tr></thead>
+        <thead><tr><th scope="col">No.</th><th scope="col">Loan</th><th scope="col">Member</th><th scope="col">Book / barcode</th><th scope="col">Borrowed on</th><th scope="col">Due date</th><th scope="col">Time remaining</th><th scope="col">Status</th></tr></thead>
         <tbody>
-          @for (loan of filteredLoans(); track loan.id; let index = $index) {
-            @let daysRemaining = daysUntilDue(loan.dueAt);
-            <tr>
-              <td class="row-number">{{ index + 1 }}</td>
-              <td class="record-id">{{ loan.id }}</td>
-              <td><div class="member-cell"><span class="member-avatar" aria-hidden="true">{{ memberInitial(loan.memberId) }}</span><span class="cell-text"><strong>{{ memberName(loan.memberId) }}</strong><small>{{ loan.memberId }}</small></span></div></td>
-              <td><div class="book-cell">
-                @if (bookCover(loan.bookId); as coverUrl) {
-                  <img [ngSrc]="coverUrl" width="38" height="52" alt="" />
-                } @else {
-                  <span class="cover-placeholder" aria-hidden="true">▤</span>
-                }
-                <span class="cell-text"><strong>{{ bookTitle(loan.bookId) }}</strong><small>{{ bookCategory(loan.bookId) }}</small></span>
-              </div></td>
-              <td><span class="date-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18" /></svg><time [attr.datetime]="loan.borrowedAt">{{ loan.borrowedAt }}</time></span></td>
-              <td><span class="date-cell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18" /></svg><time [attr.datetime]="loan.dueAt">{{ loan.dueAt }}</time></span></td>
-              <td class="days-left" [class.due-soon]="daysRemaining >= 0 && daysRemaining <= 3" [class.overdue]="daysRemaining < 0">{{ dueDateSummary(daysRemaining) }}</td>
-              <td><span class="loan-status" [class.overdue]="daysRemaining < 0">{{ daysRemaining < 0 ? 'Overdue' : 'On loan' }}</span></td>
-            </tr>
-          } @empty {
-            <tr><td class="empty-cell" colspan="8">No active loans match your search or filter.</td></tr>
+          @if (loading()) { <tr><td colspan="8" class="empty-cell">Loading active loans...</td></tr> }
+          @else if (error()) { <tr><td colspan="8" class="empty-cell">Borrowings are unavailable. Use Refresh to try again.</td></tr> }
+          @else {
+            @for (loan of filteredLoans(); track loan.id; let index = $index) {
+              <tr>
+                <td class="row-number">{{ index + 1 }}</td><td class="record-id">#{{ loan.id }}</td>
+                <td><strong>{{ loan.memberName }}</strong></td>
+                <td><span class="cell-text"><strong>{{ loan.title }}</strong><small>{{ loan.barcode }}</small></span></td>
+                <td><time [attr.datetime]="loan.borrowedDate">{{ loan.borrowedDate | date:'dd MMM yyyy' }}</time></td>
+                <td><time [attr.datetime]="loan.dueDate">{{ loan.dueDate | date:'dd MMM yyyy' }}</time></td>
+                <td class="days-left" [class.due-soon]="loan.daysRemaining !== null && loan.daysRemaining >= 0 && loan.daysRemaining <= 3" [class.overdue]="loan.daysRemaining !== null && loan.daysRemaining < 0">{{ dueDateSummary(loan.daysRemaining) }}</td>
+                <td><span class="loan-status" [class.overdue]="loan.daysRemaining !== null && loan.daysRemaining < 0">{{ loan.daysRemaining !== null && loan.daysRemaining < 0 ? 'Overdue' : 'On loan' }}</span></td>
+              </tr>
+            } @empty { <tr><td class="empty-cell" colspan="8">No active loans match your search or filter.</td></tr> }
           }
         </tbody>
       </table>
     </div>
-    <p class="table-footer">Showing {{ filteredLoans().length === 0 ? 0 : 1 }} to {{ filteredLoans().length }} of {{ filteredLoans().length }} entries</p>
+    @if (!loading() && !error()) { <p class="table-footer" role="status">Showing {{ filteredLoans().length }} of {{ activeLoans().length }} active loans</p> }
   </section>
-</main>
+</section>

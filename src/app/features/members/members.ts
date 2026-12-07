@@ -1,308 +1,266 @@
-import { Component, inject, signal, computed } from '@angular/core';
-import { MemberService } from './memberservice';
-import type { Member } from '../../models/member';
-import { BorrowingService } from '../borrowings/borrowingservice';
+import { DatePipe } from '@angular/common';
+import { Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, input, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
+import { finalize, forkJoin } from 'rxjs';
+import { AuthService } from '../auth/authservice';
+import { LibraryAccountService, type LibraryAccount, type LibrarySuspension } from '../auth/library-accountservice';
 
 @Component({
-  imports: [],
+  imports: [DatePipe, ReactiveFormsModule],
   selector: 'app-members',
   styleUrl: './members.css',
   templateUrl: './members.html',
 })
 export class Members {
- protected readonly members = inject(MemberService).members;
- protected readonly showMemberForm = signal(false);
- protected readonly memberSearch = signal('');
- protected readonly statusFilter = signal<'all' | Member['status']>('all');
- protected readonly memberPage = signal(1);
- protected readonly memberPageSize = 6;
+  readonly accountType = input<'members' | 'staff'>('members');
+  protected readonly directory = computed(() => this.accountType() === 'staff'
+    ? {
+        title: 'Staff accounts', plural: 'staff accounts', countLabel: 'staff',
+        roles: 'Admins and librarians',
+        description: 'View staff accounts and manage library access.',
+        impact: 'This account will be blocked from library management, new borrowing, reservations and reservation collection until access is restored.',
+        exportName: 'library-staff.csv',
+      }
+    : {
+        title: 'Members', plural: 'members', countLabel: 'members',
+        roles: 'Teachers and students',
+        description: 'View member details and manage library access.',
+        impact: 'This account will be blocked from new borrowing, reservations and reservation collection until access is restored.',
+        exportName: 'library-members.csv',
+      });
+  private readonly api = inject(LibraryAccountService);
+  private readonly auth = inject(AuthService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
+  private readonly accounts = signal<LibraryAccount[]>([]);
+  private readonly suspensions = signal<LibrarySuspension[]>([]);
+  private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('accountDialog');
+  private readonly refreshButton = viewChild.required<ElementRef<HTMLButtonElement>>('refreshButton');
+  private opener: HTMLElement | null = null;
 
-  protected readonly newName = signal('');
-  protected readonly newIcNo = signal('');
-  protected readonly newEmail = signal('');
-  protected readonly newPhone = signal('');
-  protected readonly newBorrowingLimit = signal(5);
+  protected readonly loading = signal(true);
+  protected readonly hasLoaded = signal(false);
+  protected readonly saving = signal(false);
+  protected readonly error = signal('');
+  protected readonly message = signal('');
+  protected readonly dialogError = signal('');
+  protected readonly search = signal('');
+  protected readonly statusFilter = signal<'all' | 'active' | 'suspended'>('all');
+  protected readonly page = signal(1);
+  protected readonly pageSize = 6;
+  protected readonly selectedAccount = signal<LibraryAccount | null>(null);
+  protected readonly action = signal<'suspend' | 'restore' | 'history'>('history');
+  protected readonly suspensionStep = signal<'reason' | 'review'>('reason');
+  protected readonly reviewedReason = signal('');
+  protected readonly reason = new FormControl('', {nonNullable: true,validators: [Validators.required, Validators.maxLength(500)],});
 
-  // Method to read input value from an event
-  protected readInput(event: Event): string {
-    const target = event.target;
-    return target instanceof HTMLInputElement || target instanceof HTMLSelectElement
-      ? target.value
-      : '';
-  }
-
-  protected setBorrowingLimit(event: Event): void {
-    const target = event.target;
-    if (target instanceof HTMLInputElement) {
-      this.newBorrowingLimit.set(target.valueAsNumber);
-    }
-  }
-
-  protected setNewStatus(event: Event): void {
-    const value = this.readInput(event);
-    if (value === 'active' || value === 'suspended') this.newStatus.set(value);
-  }
-
+  protected readonly canView = computed(() =>
+    this.auth.hasPermission('LibraryUserSuspensions', 'view') &&
+    (this.accountType() === 'members' || this.auth.currentUser()?.role === 'admin'));
+  protected readonly canSuspend = computed(() => this.auth.hasPermission('LibraryUserSuspensions', 'create'));
+  protected readonly canRestore = computed(() => this.auth.hasPermission('LibraryUserSuspensions', 'edit'));
+  protected readonly members = computed(() => this.accounts().filter(
+    (account) => !account.isDeleted && (this.accountType() === 'staff'
+      ? account.userRoleId === 2 || account.userRoleId === 8
+      : account.userRoleId === 3 || account.userRoleId === 4),
+  ));
+  protected readonly activeSuspensions = computed(() => new Map(this.suspensions().filter((item) => item.restoredTime === null).map((item) => [item.userId, item]),));
+  protected readonly suspendedCount = computed(() => this.members().filter((member) => this.activeSuspensions().has(member.id),).length);
   protected readonly totalMembers = computed(() => this.members().length);
-  protected readonly activeMembers = computed(() =>
-    this.members().filter((member) => member.status === 'active').length,
-  );
-  protected readonly suspendedMembers = computed(() =>
-    this.members().filter((member) => member.status === 'suspended').length,
-  );
-  protected readonly averageBorrowing = computed(() => {
-    const active = this.members().filter((member) => member.status === 'active');
-    if (active.length === 0) return { borrowed: '0.0', limit: '0' };
-
-    const borrowed = active.reduce(
-      (total, member) => total + (this.activeLoanCounts().get(member.id) ?? 0),
-      0,
-    ) / active.length;
-    const limit = active.reduce(
-      (total, member) => total + member.borrowingLimit,
-      0,
-    ) / active.length;
-
-    return {
-      borrowed: borrowed.toFixed(1),
-      limit: Number.isInteger(limit) ? String(limit) : limit.toFixed(1),
-    };
-  });
-
+  protected readonly activeMembers = computed(() => this.members().filter((member) => member.isActive && !this.activeSuspensions().has(member.id),).length);
   protected readonly filteredMembers = computed(() => {
-    const query = this.memberSearch().trim().toLowerCase();
-    const status = this.statusFilter();
-
+    const query = this.search().trim().toLowerCase();
     return this.members().filter((member) => {
-      const searchable = [
-        member.id,
-        member.icNo,
-        member.name,
-        member.email,
-        member.phone,
-      ].join(' ').toLowerCase();
-      return (status === 'all' || member.status === status) &&
-        (!query || searchable.includes(query));
+      const suspended = this.activeSuspensions().has(member.id);
+      const matchesStatus = this.statusFilter() === 'all' ||(this.statusFilter() === 'suspended' ? suspended : !suspended);
+      const searchable = [member.id, member.userName, member.email, member.icNo, member.phoneNum, member.userRoleName].join(' ').toLowerCase();
+      return matchesStatus && searchable.includes(query);
     });
   });
-  protected readonly memberPageCount = computed(() =>
-    Math.max(1, Math.ceil(this.filteredMembers().length / this.memberPageSize)),
-  );
-  protected readonly currentMemberPage = computed(() =>
-    Math.min(this.memberPage(), this.memberPageCount()),
-  );
-  protected readonly memberPageNumbers = computed(() => {
-    const count = this.memberPageCount();
-    const start = Math.max(1, Math.min(this.currentMemberPage() - 2, count - 4));
-    return Array.from({ length: Math.min(5, count - start + 1) }, (_, index) => start + index);
-  });
+  protected readonly pageCount = computed(() => Math.max(1, Math.ceil(this.filteredMembers().length / this.pageSize)));
+  protected readonly currentPage = computed(() => Math.min(this.page(), this.pageCount()));
+  protected readonly rowStart = computed(() => this.filteredMembers().length === 0 ? 0 : (this.currentPage() - 1) * this.pageSize + 1);
+  protected readonly rowEnd = computed(() => Math.min(this.currentPage() * this.pageSize, this.filteredMembers().length));
   protected readonly visibleMembers = computed(() => {
-    const start = (this.currentMemberPage() - 1) * this.memberPageSize;
-    return this.filteredMembers().slice(start, start + this.memberPageSize);
+    const start = (this.currentPage() - 1) * this.pageSize;
+    return this.filteredMembers().slice(start, start + this.pageSize);
   });
-  protected readonly memberRangeStart = computed(() =>
-    this.filteredMembers().length === 0
-      ? 0
-      : (this.currentMemberPage() - 1) * this.memberPageSize + 1,
-  );
-  protected readonly memberRangeEnd = computed(() =>
-    Math.min(this.currentMemberPage() * this.memberPageSize, this.filteredMembers().length),
-  );
+  protected readonly history = computed(() => this.suspensions().filter((item) => item.userId === this.selectedAccount()?.id).sort((left, right) => right.id - left.id));
 
-  protected setMemberSearch(event: Event): void {
-    this.memberSearch.set(this.readInput(event));
-    this.memberPage.set(1);
+  constructor() {
+    afterNextRender(() => this.loadMembers());
   }
 
-  protected setStatusFilter(event: Event): void {
-    const value = this.readInput(event);
-    this.statusFilter.set(value === 'active' || value === 'suspended' ? value : 'all');
-    this.memberPage.set(1);
-  }
-
-  protected changeMemberPage(delta: number): void {
-    this.memberPage.set(
-      Math.min(this.memberPageCount(), Math.max(1, this.currentMemberPage() + delta)),
-    );
-  }
-
-  protected goToMemberPage(page: number): void {
-    this.memberPage.set(Math.min(this.memberPageCount(), Math.max(1, page)));
-  }
-
-  protected memberInitial(member: Member): string {
-    return member.name.trim().charAt(0).toUpperCase() || '?';
-  }
-
-  protected borrowedPercent(member: Member): number {
-    if (member.borrowingLimit <= 0) return 0;
-    return Math.min(
-      100,
-      ((this.activeLoanCounts().get(member.id) ?? 0) / member.borrowingLimit) * 100,
-    );
-  }
-
-  protected toggleMemberForm(): void {
-    if (this.showMemberForm()) {
-      this.closeMemberForm();
+  protected loadMembers(): void {
+    if (this.saving()) return;
+    if (!this.canView()) {
+      this.loading.set(false);
       return;
     }
-    this.showMemberForm.set(true);
+    this.loading.set(true);
+    this.error.set('');
+    forkJoin({ accounts: this.api.getLibraryUsers(), suspensions: this.api.getSuspensions() })
+      .pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.loading.set(false)))
+      .subscribe({
+        next: ({ accounts, suspensions }) => {
+          if (!accounts.status || accounts.body === null) {
+            this.error.set(accounts.statusMsg || 'Unable to load library accounts.');
+            return;
+          }
+          if (!suspensions.status || suspensions.body === null) {
+            this.error.set(suspensions.statusMsg || 'Unable to load suspension history.');
+            return;
+          }
+          this.accounts.set(accounts.body);
+          this.suspensions.set(suspensions.body);
+          this.hasLoaded.set(true);
+        },
+        error: () => this.error.set('Unable to load members and suspension history. Check your access and try again.'),
+      });
   }
 
-  protected closeMemberForm(): void {
-    this.newName.set('');
-    this.newIcNo.set('');
-    this.newEmail.set('');
-    this.newPhone.set('');
-    this.newBorrowingLimit.set(5);
-    this.newStatus.set('active');
-    this.selectedMemberId.set(null);
-    this.showMemberForm.set(false);
+  protected setSearch(event: Event): void {
+    if (event.target instanceof HTMLInputElement) this.search.set(event.target.value);
+    this.page.set(1);
+  }
+
+  protected setStatusFilter(value: 'all' | 'active' | 'suspended'): void {
+    this.statusFilter.set(value);
+    this.page.set(1);
+  }
+
+  protected changePage(delta: number): void {
+    this.page.set(Math.min(this.pageCount(), Math.max(1, this.currentPage() + delta)));
+  }
+
+  protected memberInitial(member: LibraryAccount): string {
+    return (member.userName || member.email || '?').trim().charAt(0).toUpperCase() || '?';
+  }
+
+  protected openDialog(member: LibraryAccount, action: 'suspend' | 'restore' | 'history', event: Event): void {
+    if (this.loading() || this.saving() || this.error()) return;
+    if (action === 'suspend' && (!this.canSuspend() || !member.isActive)) return;
+    if (action === 'restore' && !this.canRestore()) return;
+    this.opener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    this.selectedAccount.set(member);
+    this.action.set(action);
+    this.dialogError.set('');
+    this.reason.reset('');
+    this.suspensionStep.set('reason');
+    this.reviewedReason.set('');
+    this.dialog().nativeElement.showModal();
+    this.focusDialogElement(action === 'suspend' ? '#suspension-reason' : '#access-dialog-title');
+  }
+
+  private focusDialogElement(selector: string): void {
+    afterNextRender(() => {
+      if (this.dialog().nativeElement.open) {
+        this.dialog().nativeElement.querySelector<HTMLElement>(selector)?.focus();
+      }
+    }, { injector: this.injector });
+  }
+
+  protected reviewSuspension(): void {
+    const member = this.selectedAccount();
+    if (!member || this.action() !== 'suspend' || this.saving() || this.error() || !this.canSuspend() || !member.isActive) return;
+    const reason = this.reason.value.trim();
+    if (this.reason.invalid || !reason) {
+      this.reason.markAsTouched();
+      this.dialogError.set('Enter a suspension reason of up to 500 characters.');
+      this.focusDialogElement('#suspension-reason');
+      return;
+    }
+    this.dialogError.set('');
+    this.reviewedReason.set(reason);
+    this.suspensionStep.set('review');
+    this.focusDialogElement('#suspension-review-title');
+  }
+
+  protected editSuspensionReason(): void {
+    if (this.saving()) return;
+    this.dialogError.set('');
+    this.reviewedReason.set('');
+    this.suspensionStep.set('reason');
+    this.focusDialogElement('#suspension-reason');
+  }
+
+  protected closeDialog(): void {
+    if (!this.saving()) this.dialog().nativeElement.close();
+  }
+
+  protected onDialogCancel(event: Event): void {
+    if (this.saving()) event.preventDefault();
+  }
+
+  protected onDialogClose(): void {
+    this.selectedAccount.set(null);
+    const target = this.opener?.isConnected ? this.opener : this.refreshButton().nativeElement;
+    target.focus();
+    this.opener = null;
+  }
+
+  protected saveAccess(): void {
+    const member = this.selectedAccount();
+    if (!member || this.saving() || this.error() || this.action() === 'history') return;
+    this.dialogError.set('');
+    const reason = this.reason.value.trim();
+    if (this.action() === 'suspend' &&
+        (this.suspensionStep() !== 'review' || reason !== this.reviewedReason())) {
+      this.editSuspensionReason();
+      return;
+    }
+    if (this.action() === 'suspend' && (!this.canSuspend() || !member.isActive || this.reason.invalid || !reason)) {
+      this.reason.markAsTouched();
+      this.dialogError.set('Enter a suspension reason of up to 500 characters.');
+      return;
+    }
+    const suspension = this.activeSuspensions().get(member.id);
+    if (this.action() === 'restore' && (!this.canRestore() || !suspension)) {
+      this.dialogError.set('Refresh the list to check the current suspension.');
+      return;
+    }
+    const request = this.action() === 'suspend' ? this.api.suspendUser(member.id, reason) : this.api.restoreUser(suspension!.id);
+    this.saving.set(true);
+    request.pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.saving.set(false)))
+      .subscribe({
+        next: (response) => {
+          if (!response.status) {
+            this.dialogError.set(response.statusMsg || 'Unable to update library access.');
+            return;
+          }
+          this.message.set(response.statusMsg || 'Library access updated.');
+          this.saving.set(false);
+          this.closeDialog();
+          this.loadMembers();
+        },
+        error: () => {
+          const message = 'Unable to confirm this update. Close this dialog and refresh the list before retrying.';
+          this.dialogError.set(message);
+          this.error.set(message);
+        },
+      });
   }
 
   protected exportMembers(): void {
-    const columns = ['Member ID', 'IC number', 'Name', 'Email', 'Phone', 'Status', 'Borrowed', 'Limit', 'Join date'];
+    if (this.loading() || this.error() || !this.canView()) return;
     const rows = this.filteredMembers().map((member) => [
-      member.id,
-      member.icNo,
-      member.name,
-      member.email,
-      member.phone,
-      member.status,
-      String(this.activeLoanCounts().get(member.id) ?? 0),
-      String(member.borrowingLimit),
-      member.registrationDate,
+      String(member.id), member.userName ?? '', member.userRoleName ?? '', member.email ?? '',
+      member.phoneNum ?? '', member.isActive ? 'Active' : 'Inactive',
+      this.activeSuspensions().has(member.id) ? 'Suspended' : 'Not suspended', member.createdTime ?? '',
     ]);
-    const csv = [columns, ...rows]
-      .map((row) => row.map((value) => this.csvCell(value)).join(','))
-      .join('\r\n');
+    const columns = ['User ID', 'Name', 'Role', 'Email', 'Phone', 'Shared account', 'Library suspension', 'Created'];
+    const csv = [columns, ...rows].map((row) => row.map((value) => {
+      const safe = /^[=+\-@]/.test(value) ? `'${value}` : value;
+      return `"${safe.replaceAll('"', '""')}"`;
+    }).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'library-members.csv';
+    link.download = this.directory().exportName;
     document.body.append(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
-
-  private csvCell(value: string): string {
-    const safeValue = /^[=+\-@]/.test(value) ? `'${value}` : value;
-    return `"${safeValue.replaceAll('"', '""')}"`;
-  }
-
-  // Method to create a new member and add it to the members list
-protected saveMember(): void {
-  const name = this.newName().trim();
-  const icNo = this.newIcNo().trim();
-  const email = this.newEmail().trim();
-  const phone = this.newPhone().trim();
-  const selectedId = this.selectedMemberId();
-
-  if (!name || !icNo || !email || !phone) return;
-  
-  this.members.update((members) => {
-    if (selectedId) {
-      return members.map((member) =>
-        member.id === selectedId
-          ? {
-              ...member,
-              name,
-              icNo,
-              email,
-              phone,
-              status: this.newStatus(),
-              borrowingLimit: this.newBorrowingLimit(),
-            }
-          : member,
-      );
-    }
-
-    const nextNumber =
-      members.reduce((largest, member) => {
-        const match = /^MB-(\d+)$/.exec(member.id);
-        return match ? Math.max(largest, Number(match[1])) : largest;
-      }, 0) + 1;
-
-    const today = new Date();
-    const registrationDate =
-      `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-
-    return [
-      ...members,
-      {
-        id: `MB-${String(nextNumber).padStart(3, '0')}`,
-        icNo,
-        name,
-        email,
-        phone,
-        registrationDate,
-        status: 'active',
-        borrowingLimit: 5,
-      },
-    ];
-  });
-
-  this.closeMemberForm();
-  } 
-
-// Method to edit an existing member's details
-  protected readonly selectedMemberId = signal<string | null>(null);
-  protected readonly newStatus = signal<Member['status']>('active');
-
-  protected editMember(member: Member): void {
-    this.selectedMemberId.set(member.id);
-    this.newName.set(member.name);
-    this.newIcNo.set(member.icNo);
-    this.newEmail.set(member.email);
-    this.newPhone.set(member.phone);
-    this.newBorrowingLimit.set(member.borrowingLimit);
-    this.newStatus.set(member.status);
-    this.showMemberForm.set(true);
-  }
-
-  // Method to delete a member from the list
-  protected deleteMember(member: Member): void {
-   const hasLoanHistory = this.borrowingService
-    .borrowings()
-    .some((loan) => loan.memberId === member.id);
-
-    if (hasLoanHistory) {
-      window.alert(
-        `${member.name} has loan records. Keep the member record and suspend the account instead.`,
-      );
-      return;
-    }
-
-    const confirmed = window.confirm(
-      `Remove ${member.name} from the member list?`,
-    );
-    
-    if (!confirmed) return;
-
-    this.members.update((members) =>
-      members.filter((item) => item.id !== member.id),
-    );
-
-    if (this.selectedMemberId() === member.id) {
-      this.selectedMemberId.set(null);
-      this.showMemberForm.set(false);
-    }
-  }
-
-// Inject the BorrowingService to access borrowing data
- private readonly borrowingService = inject(BorrowingService);
-// Computed property to get the count of active loans for each member
-  protected readonly activeLoanCounts = computed(() => {
-    const counts = new Map<string, number>();
-
-    for (const loan of this.borrowingService.borrowings()) {
-      if (this.borrowingService.isActiveLoan(loan)) {
-        counts.set(loan.memberId, (counts.get(loan.memberId) ?? 0) + 1);
-      }
-    }
-
-    return counts;
-  });
 }

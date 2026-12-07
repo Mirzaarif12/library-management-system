@@ -1,0 +1,102 @@
+<section class="policy-page" aria-labelledby="policy-title" [attr.aria-busy]="loading() || saving()">
+  <header class="page-header">
+    <div><h2 #pageHeading id="policy-title" tabindex="-1">Library policy</h2><p>Borrowing limits, reservation periods and charges.</p></div>
+    <div class="actions">
+      <button type="button" (click)="load()" [disabled]="loading() || saving()">Refresh</button>
+      @if (canCreate()) { <button type="button" class="primary" (click)="openForm($event)" [disabled]="loading() || saving() || showForm()">New policy version</button> }
+    </div>
+  </header>
+  <p role="status">{{ message() }}</p>
+  @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  @if (loading()) { <p role="status">Loading policies...</p> }
+  @if (!loading() && !canCreate()) { <p class="notice">You can view library policies. An administrator manages changes.</p> }
+  @if (!loading()) {
+    @if (current(); as policy) {
+      <section class="card" aria-labelledby="current-heading">
+        <h3 id="current-heading">Current policy</h3>
+        <p>Effective from {{ policy.effectiveFrom | date:'dd MMM yyyy' }}</p>
+        <dl class="summary">
+          <div><dt>Loan period</dt><dd>{{ policy.borrowingDurationDays }} days</dd></div>
+          <div><dt>Books per member</dt><dd>{{ policy.maxBooksPerUser }}</dd></div>
+          <div><dt>Reservations per member</dt><dd>{{ policy.maxReservePerUser }}</dd></div>
+          <div><dt>Pickup period</dt><dd>{{ policy.reservationPickupHours }} hours</dd></div>
+          <div><dt>Overdue charge per day</dt><dd>RM {{ policy.overdueChargePerDay | number:'1.2-2' }}</dd></div>
+        </dl>
+      </section>
+    } @else { <p role="status">{{ currentMessage() || 'No current policy is available.' }}</p> }
+  }
+  @if (!loading()) {
+    <section class="card" aria-labelledby="versions-heading">
+      <h3 id="versions-heading">Policy versions</h3>
+      <p>Expand a version to view its damage and loss rules.</p>
+      @for (policy of policies(); track policy.id) {
+        <details>
+          <summary>Effective {{ policy.effectiveFrom | date:'dd MMM yyyy' }} @if (policy.id === current()?.id) { <span class="badge">Current</span> }</summary>
+          <p>Loan {{ policy.borrowingDurationDays }} days &middot; Books {{ policy.maxBooksPerUser }} &middot; Reservations {{ policy.maxReservePerUser }} &middot; Pickup {{ policy.reservationPickupHours }} hours &middot; Overdue RM {{ policy.overdueChargePerDay | number:'1.2-2' }} per day</p>
+          <div class="table-wrap" tabindex="0" role="region" [attr.aria-label]="'Charge rules for policy ' + policy.id">
+            <table><caption>Damage and loss rules</caption><thead><tr><th scope="col">Condition</th><th scope="col">Calculation</th><th scope="col">Charge</th></tr></thead>
+              <tbody>@for (rule of policy.damageRules; track rule.severity) {
+                <tr [class.loss-row]="rule.severity === 'lost'" [class.damage-row]="rule.severity !== 'lost'"><th scope="row"><span class="condition-label">{{ rule.severity === 'lost' ? 'Loss' : rule.severity + ' damage' }}</span></th><td>{{ rule.calculationType }}</td><td>{{ rule.calculationType === 'fixed' ? 'RM ' : '' }}{{ rule.calculationValue | number:'1.2-2' }}{{ rule.calculationType === 'percentage' ? '%' : '' }}</td></tr>
+              } @empty { <tr><td colspan="3">No charge rules are available for this version.</td></tr> }</tbody>
+            </table>
+          </div>
+        </details>
+      } @empty { <p>No policy versions are available.</p> }
+    </section>
+  }
+</section>
+
+@if (canCreate()) {
+  <dialog #policyDialog class="policy-dialog" aria-labelledby="new-policy-heading" aria-describedby="policy-dialog-description" (cancel)="onCancel($event)" (close)="onClose()" [attr.aria-busy]="saving()">
+    <header class="dialog-header">
+      <p class="eyebrow">LIBRARY POLICY</p>
+      <h2 id="new-policy-heading" tabindex="-1">Create policy version</h2>
+      <p id="policy-dialog-description">Set the rules from a new effective date. Existing loans and reservations keep their original policy.</p>
+    </header>
+    <form [formGroup]="form" (ngSubmit)="save()">
+      <div class="dialog-body">
+        @if (dialogError()) { <p id="policy-form-error" class="form-error" role="alert" tabindex="-1">{{ dialogError() }}</p> }
+        <fieldset class="borrowing-panel" [disabled]="saving()">
+          <legend>Borrowing and reservations</legend>
+          <p class="section-help">Set loan limits, collection time and daily overdue charges.</p>
+          <div class="fields borrowing-fields">
+            <label>Loan period (days)<input type="number" min="1" max="2147483647" step="1" formControlName="borrowingDurationDays" required /></label>
+            <label>Books per member<input type="number" min="1" max="2147483647" step="1" formControlName="maxBooksPerUser" required /></label>
+            <label>Reservations per member<input type="number" min="1" max="2147483647" step="1" formControlName="maxReservePerUser" required /></label>
+            <label>Pickup period (hours)<input type="number" min="1" max="2147483647" step="1" formControlName="reservationPickupHours" required /></label>
+            <label>Overdue charge per day (RM)<input type="number" min="0" max="9999999999.99" step="0.01" formControlName="overdueChargePerDay" required /></label>
+            <label>Effective date<input type="date" [min]="today" formControlName="effectiveFrom" required /><small>Today or a future date.</small></label>
+          </div>
+        </fieldset>
+        <div formArrayName="damageRules">
+          <p class="calculation-help">Fixed charges use RM. Percentage charges use the book replacement cost, up to 100%.</p>
+          @for (rule of form.controls.damageRules.controls; track rule; let i = $index) {
+            @if (rule.controls.severity.value === 'lost') {
+              <h3 class="charge-section-title loss-title">Loss charge</h3>
+              <p class="section-help">Applied when a book is recorded as lost.</p>
+            } @else if (i === 0) {
+              <h3 class="charge-section-title damage-title">Damage charges</h3>
+              <p class="section-help">Choose a separate charge for each damage level.</p>
+            }
+            <fieldset class="charge-panel" [class.loss-panel]="rule.controls.severity.value === 'lost'" [class.damage-panel]="rule.controls.severity.value !== 'lost'" [formGroupName]="i" [disabled]="saving()">
+              <legend>{{ rule.controls.severity.value === 'lost' ? 'Lost book' : rule.controls.severity.value + ' damage' }}</legend>
+              <div class="fields charge-fields">
+                <label>Calculation method
+                  <select formControlName="calculationType"><option value="fixed">Fixed amount (RM)</option><option value="percentage">Percentage (%)</option></select>
+                </label>
+                <label>{{ rule.controls.calculationType.value === 'fixed' ? 'Charge amount (RM)' : 'Replacement cost (%)' }}
+                  <input type="number" min="0" [max]="rule.controls.calculationType.value === 'percentage' ? 100 : 9999999999.99" step="0.01" formControlName="calculationValue" required />
+                </label>
+              </div>
+            </fieldset>
+          }
+        </div>
+        @if (submitted() && form.invalid) { <p class="error">All fields are required. Limits must be positive whole numbers. Charges allow up to two decimal places.</p> }
+      </div>
+      <footer class="dialog-footer">
+        <p>A new version preserves earlier policy records.</p>
+        <div class="actions"><button type="button" (click)="closeForm()" [disabled]="saving()">Cancel</button><button type="submit" class="primary" [disabled]="saving()">{{ saving() ? 'Saving...' : 'Create policy version' }}</button></div>
+      </footer>
+    </form>
+  </dialog>
+}

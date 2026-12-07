@@ -1,0 +1,87 @@
+<section class="charges-page" aria-labelledby="charges-title" [attr.aria-busy]="loading() || saving()">
+  <header class="page-header"><div><p class="eyebrow">PAYMENTS</p><h2 #pageHeading id="charges-title" tabindex="-1">Member charges</h2><p>Review assessments and record payments received.</p></div><button type="button" (click)="load()" [disabled]="loading() || saving()">Refresh</button></header>
+  @if (feedback()) { <p class="success-message" role="status">{{ feedback() }}</p> }
+  @if (error()) { <p class="error-message" role="alert">{{ error() }}</p> }
+  @if (warning()) { <p class="warning-message" role="status">{{ warning() }}</p> }
+  @if (needsRefresh()) { <p class="warning-message" role="status">Refresh and check the latest payment state before retrying.</p> }
+  @if (!loading()) {
+    <dl class="summary-grid" aria-label="Payment overview">
+      <div class="summary-card summary-unpaid">
+        <dt><span class="summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M14 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6M8 7h4M8 11h3" /><circle cx="17" cy="16" r="5" /><path d="M17 13v3l2 1" /></svg></span><span>Unpaid charges</span></dt>
+        <dd><span class="summary-value">{{ unpaidCount() }}</span><span class="summary-note">Charges awaiting payment</span></dd>
+      </div>
+      <div class="summary-card summary-outstanding">
+        <dt><span class="summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M20 8V5a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h14v11H6a3 3 0 0 1-3-3V6M20 12h-5v5h5" /><path d="M16.5 14.5h.01" /></svg></span><span>Outstanding amount</span></dt>
+        <dd><span class="summary-value"><span class="summary-currency">RM</span> {{ unpaidAmount() | number:'1.2-2' }}</span><span class="summary-note">Total balance to be collected</span></dd>
+      </div>
+      <div class="summary-card summary-paid">
+        <dt><span class="summary-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="9" /><path d="m8 12 2.5 2.5L16 9" /></svg></span><span>Paid charges</span></dt>
+        <dd><span class="summary-value">{{ paidCount() }}</span><span class="summary-note paid-received">Total received <strong>RM {{ paidAmount() | number:'1.2-2' }}</strong></span></dd>
+      </div>
+    </dl>
+  }
+  <section class="card" aria-labelledby="charge-list-title">
+    <div class="toolbar"><h3 id="charge-list-title">Charge records</h3><div class="controls">
+      <label><span class="visually-hidden">Search charges</span><input type="search" placeholder="Search member, book or charge..." [value]="search()" (input)="setSearch($event)" /></label>
+      <label><span class="visually-hidden">Filter charges by payment status</span><select [value]="status()" (change)="setStatus($event)"><option value="all">All statuses</option><option value="unpaid">Unpaid</option><option value="paid">Paid</option></select></label>
+    </div></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Member charge records">
+      <table><caption class="visually-hidden">Member charges and payment status</caption><thead><tr><th scope="col">No.</th><th scope="col">Charge / loan</th><th scope="col">Member / book</th><th scope="col">Reason</th><th scope="col">Issued</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Payment / proof</th></tr></thead>
+        <tbody>
+          @if (loading()) { <tr><td colspan="8" class="empty">Loading charge records...</td></tr> }
+          @else {
+            @for (charge of visible(); track charge.id; let index = $index) {
+              <tr>
+                <td>{{ (currentPage() - 1) * pageSize + index + 1 }}</td>
+                <td><strong>#{{ charge.id }}</strong><small>Loan #{{ charge.borrowingId }}</small></td>
+                <td><strong>{{ charge.memberName }}</strong><small>{{ charge.title }}</small><small>{{ charge.barcode }}</small></td>
+                <td><span class="badge" [class.damage-tone]="charge.reason === 'damaged'" [class.loss-tone]="charge.reason === 'lost'">{{ charge.reason === 'damaged' ? 'Damage' : charge.reason === 'lost' ? 'Loss' : charge.reason === 'overdue' ? 'Overdue' : charge.reason }}</span>
+                  @if (charge.damageRuleId !== null || charge.paymentDueDate !== null) {
+                    <details><summary>Assessment details</summary>
+                      @if (charge.damageSeverity) { <p>Condition: {{ charge.damageSeverity }}</p> }
+                      @if (charge.calculationValue !== null) { <p>Rule: {{ charge.calculationType === 'fixed' ? 'RM ' : '' }}{{ charge.calculationValue | number:'1.2-2' }}{{ charge.calculationType === 'percentage' ? '%' : '' }}</p> }
+                      @if (charge.replacementCostAtAssessment !== null) { <p>Replacement cost at assessment: RM {{ charge.replacementCostAtAssessment | number:'1.2-2' }}</p> }
+                      @if (charge.paymentDueDate) { <p>Payment due: {{ charge.paymentDueDate | date:'dd MMM yyyy' }}</p> }
+                    </details>
+                  }
+                </td>
+                <td>{{ charge.issuedDate | date:'dd MMM yyyy' }}</td><td class="amount">RM {{ charge.amount | number:'1.2-2' }}</td>
+                <td><span class="badge" [class.total-tone]="charge.chargeStatus === 'paid'" [class.damage-tone]="charge.chargeStatus === 'unpaid'">{{ charge.chargeStatus === 'paid' ? 'Paid' : charge.chargeStatus === 'unpaid' ? 'Unpaid' : charge.chargeStatus }}</span></td>
+                <td>
+                  @if (charge.chargeStatus === 'unpaid') {
+                    @if (canEdit()) { <button type="button" class="primary" [disabled]="!canPay()" [attr.aria-label]="'Record payment for charge ' + charge.id" (click)="openPayment(charge.id, $event)">Record payment</button> } @else { <span>Awaiting payment</span> }
+                  } @else if (charge.chargeStatus === 'paid') {
+                    <strong>{{ methodLabel(charge.paymentMethod) }}</strong>
+                    @if (charge.paymentDate) { <small>{{ charge.paymentDate | date:'dd MMM yyyy, HH:mm' }}</small> }
+                    @if (charge.recordedBy) { <small>Recorded by {{ charge.recordedBy }}</small> }
+                    @if (charge.paymentProof) { <button type="button" class="download-button" [disabled]="downloading() !== null" [attr.aria-label]="'Download PDF proof for charge ' + charge.id" (click)="downloadProof(charge)">{{ downloading() === charge.id ? 'Downloading...' : 'Download PDF proof' }}</button> } @else { <small>No PDF proof attached</small> }
+                  }
+                </td>
+              </tr>
+            } @empty { <tr><td colspan="8" class="empty">{{ error() ? 'Charge records are unavailable. Please refresh.' : 'No charges match this view.' }}</td></tr> }
+          }
+        </tbody>
+      </table>
+    </div>
+    <footer class="table-footer"><p role="status">{{ filtered().length }} matching charges</p><nav aria-label="Charge record pages"><button type="button" [disabled]="currentPage() <= 1 || loading()" (click)="changePage(-1)">Previous</button><span>Page {{ currentPage() }} of {{ pageCount() }}</span><button type="button" [disabled]="currentPage() >= pageCount() || loading()" (click)="changePage(1)">Next</button></nav></footer>
+  </section>
+</section>
+
+<dialog #paymentDialog class="payment-dialog" aria-labelledby="payment-title" aria-describedby="payment-description" [attr.aria-busy]="saving()" (cancel)="onCancel($event)" (close)="onClose()">
+  <header class="dialog-header"><p class="eyebrow">PAYMENT CONFIRMATION</p><h2 id="payment-title" tabindex="-1">Record received payment</h2><p id="payment-description">Confirm the full payment has been received before marking this charge as paid.</p></header>
+  <form (submit)="$event.preventDefault(); submitPayment()">
+    <div class="dialog-body">
+      @if (selectedCharge(); as charge) { <div class="payment-summary"><div><strong>{{ charge.memberName }}</strong><span>Charge #{{ charge.id }} &middot; Loan #{{ charge.borrowingId }}</span><span>{{ charge.title }}</span></div><strong class="payment-amount">RM {{ charge.amount | number:'1.2-2' }}</strong></div> }
+      @if (dialogError()) { <p id="payment-error" class="error-message" role="alert" tabindex="-1">{{ dialogError() }}</p> }
+      <fieldset [disabled]="saving() || needsRefresh()"><legend class="visually-hidden">Payment details</legend>
+        <label>Payment method<select [formField]="paymentForm.method"><option value="cash">Cash</option><option value="bank_transfer">Bank transfer</option><option value="qr">QR payment</option></select></label>
+        <label>PDF proof (optional)<input #proofInput type="file" accept="application/pdf,.pdf" (change)="selectProof($event)" aria-describedby="proof-help" [attr.aria-invalid]="fileError() ? true : null" /></label>
+        <small id="proof-help">Attach a PDF up to 5 MB.</small>
+        @if (fileError()) { <p class="file-error" role="alert">{{ fileError() }}</p> }
+        <label class="confirmation"><input type="checkbox" [formField]="paymentForm.confirmed" /><span>I confirm the full amount has been received using the selected payment method.</span></label>
+      </fieldset>
+      @if (needsRefresh()) { <p class="warning-message">Close this form and refresh the charge list before retrying.</p> }
+    </div>
+    <footer class="dialog-footer"><button type="button" [disabled]="saving()" (click)="closeDialog()">Cancel</button><button type="submit" class="primary" [disabled]="!canPay() || !selectedCharge()">{{ saving() ? 'Recording...' : 'Confirm received payment' }}</button></footer>
+  </form>
+</dialog>
