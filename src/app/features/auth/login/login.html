@@ -7,6 +7,7 @@
     <form
       class="auth-form"
       [formGroup]="loginForm"
+      [attr.aria-busy]="submitting()"
       (ngSubmit)="submit()"
     >
       <label class="auth-field" for="login-email">Email</label>
@@ -32,7 +33,7 @@
         autocomplete="current-password"
         required
       />
-
+      <!-- Show an error message if the password field is touched and invalid -->
       @if (loginForm.controls.password.touched && loginForm.controls.password.invalid) {
         <p class="field-error" role="alert">Please enter your password.</p>
       }
@@ -41,12 +42,13 @@
         <p class="auth-error" role="alert">{{ errorMessage() }}</p>
       }
 
-      <button class="auth-submit" type="submit">Sign in</button>
+      <button class="auth-submit" type="submit" [disabled]="submitting()">
+        {{ submitting() ? 'Signing in…' : 'Sign in' }}
+      </button>
     </form>
 
-    <p class="auth-footer">
-      Don’t have an account?
-      <a routerLink="/signup">Create one</a>
-    </p>
+    <p class="auth-footer"><a routerLink="/forgot-password">Forgot password?</a></p>
+
+    <p class="auth-footer">Account registration is managed through the main iMyra system.</p>
   </section>
 </main>

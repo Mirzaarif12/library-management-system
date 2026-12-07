@@ -1,9 +1,34 @@
-import { Service, afterNextRender, effect, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { environment } from '../../../environments/environment';
+import type { ApiResponse } from '../../models/book';
+import type { ApiMemberCharge, PaymentMethod } from '../../models/member-charge';
+import { Service, afterNextRender, effect, signal, inject } from '@angular/core';
 import type { MemberCharge } from '../../models/member-charge';
 import type { DamageSeverity } from '../../models/borrowing';
 
 @Service()
 export class ChargeService {
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = `${environment.libraryApiBaseUrl}/MemberCharge`;
+
+  getCharges() { return this.http.get<ApiResponse<ApiMemberCharge[]>>(`${this.apiUrl}/GetCharges`); }
+
+  recordChargePayment(chargeId: number, method: PaymentMethod, proof: File | null) {
+    const body = new FormData();
+    body.append('ChargeId', String(chargeId));
+    body.append('PaymentMethod', method);
+    if (proof) body.append('proof', proof, proof.name);
+    return this.http.post<ApiResponse<null>>(`${this.apiUrl}/RecordChargePayment`, body);
+  }
+
+  getPaymentProof(chargeId: number) {
+    return this.http.get(`${this.apiUrl}/GetPaymentProof`, {
+      params: { chargeId }, responseType: 'blob',
+    });
+  }
+
+  // Legacy local methods remain for screens awaiting migration.
+
   private readonly storageReady = signal(false);
 
   readonly charges = signal<MemberCharge[]>([]);
@@ -77,13 +102,7 @@ export class ChargeService {
 
     const paidAt = this.toDateString(new Date());
 
-    this.charges.update((charges) =>
-      charges.map((item) =>
-        item.id === chargeId
-          ? { ...item, status: 'paid', paidAt }
-          : item,
-      ),
-    );
+    this.charges.update((charges) => charges.map((item) => item.id === chargeId ? { ...item, status: 'paid', paidAt } : item));
 
     return null;
   }
@@ -190,11 +209,8 @@ export class ChargeService {
       bookPriceAtIssue: bookPrice,
       amount,
       issuedAt: this.toDateString(new Date()),
-      paymentDueAt,
-      status: 'unpaid',
-      paidAt: null,
-      waivedAt: null,
-      waiverReason: null,
+      paymentDueAt, 
+      status: 'unpaid', paidAt: null, waivedAt: null, waiverReason: null,
     };
 
     this.charges.update((charges) => [...charges, charge]);

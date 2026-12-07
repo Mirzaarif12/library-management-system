@@ -1,9 +1,10 @@
-import { Service, computed, signal, effect, afterNextRender,inject } from '@angular/core';
+import { Service, afterNextRender, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import type { User } from '../../models/user';
+import { environment } from '../../../environments/environment';
+import { tap, firstValueFrom } from 'rxjs';
 
-
-interface LoginUser {
+export interface LoginUser {
   userId: number;
   name: string;
   email: string;
@@ -12,350 +13,236 @@ interface LoginUser {
   tokenAdmin: string;
 }
 
-interface LoginResponse {
+export interface LoginResponse {
   status: boolean;
   errorCode: number;
   statusMsg: string;
   body: LoginUser | null;
 }
 
-interface DemoAccount {
-  email: string;
-  password: string;
+export interface LibraryPermission {
+  userRoleId: number;
+  module: string;
+  canView: boolean;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  isActive: boolean;
+}
+
+export interface LibraryPermissionsResponse {
+  status: boolean;
+  errorCode: number | null;
+  statusMsg: string;
+  body: LibraryPermission[] | null;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
+export interface PasswordResponse {
+  status: boolean;
+  errorCode: number;
+  statusMsg: string;
+  body: null;
+}
+
+export interface ResetPasswordRequest {
+  code: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
+export interface AuthSession {
   user: User;
-  name?: string;
-  status?: 'active' | 'disabled';
-  createdAt?: string;
-  createdBy?: string;
-  lastLoginAt?: string;
+  token: string;
 }
 
-export interface StaffAccount {
-  id: string;
-  name: string;
-  email: string;
-  status: 'active' | 'disabled';
-  createdAt: string | null;
-  createdBy: string | null;
-  lastLoginAt: string | null;
-}
+const SESSION_KEY = 'library-session';
 
-const DEMO_ACCOUNTS: DemoAccount[] = [
-  {
-    email: 'admin@library.test',
-    password: 'Admin123!',
-    user: {
-      id: 'USR-001',
-      email: 'admin@library.test',
-      role: 'admin',
-    },
-  },
-  {
-    email: 'staff@library.test',
-    password: 'Staff123!',
-    user: {
-      id: 'USR-002',
-      email: 'staff@library.test',
-      role: 'staff',
-    },
-  },
-  {
-    email: 'sara@example.com',
-    password: 'Member123!',
-    user: {
-      id: 'USR-003',
-      email: 'sara@example.com',
-      role: 'member',
-      memberId: 'MB-001',
-    },
-  },
-  {
-    email: 'john@example.com',
-    password: 'Member123!',
-    user: {
-      id: 'USR-004',
-      email: 'john@example.com',
-      role: 'member',
-      memberId: 'MB-002',
-    },
-  }
-];
+function isAuthSession(value: unknown): value is AuthSession {
+  if (typeof value !== 'object' || value === null) return false;
+  if (!('token' in value) || typeof value.token !== 'string' || !value.token.trim()) return false;
+  if (!('user' in value) || typeof value.user !== 'object' || value.user === null) return false;
+
+  const user = value.user;
+  return (
+    'id' in user &&
+    typeof user.id === 'string' &&
+    user.id.trim() !== '' &&
+    'email' in user &&
+    typeof user.email === 'string' &&
+    user.email.trim() !== '' &&
+    'role' in user &&
+    (user.role === 'admin'|| user.role === 'member' || user.role === 'staff')
+  );
+}
 
 @Service()
 export class AuthService {
-  readonly currentUser = signal<User | null>(null);
+  private readonly http = inject(HttpClient);
+  private readonly user = signal<User | null>(null);
   private readonly accessToken = signal<string | null>(null);
 
-  // Inject the HttpClient service for making HTTP requests
-  private readonly http = inject(HttpClient);
+  // Keep permissions in the service; components can only read them.
+  private readonly permissionRecords = signal<LibraryPermission[]>([]);
+  readonly libraryPermissions = this.permissionRecords.asReadonly();
 
-  login(email: string, password: string) {
-    return this.http.post<LoginResponse>(
-      '/api/ExternalAuth/LoginExternal',
-      {
-        email: email.trim(),
-        password,
-      },
-    );
-  }
-
-  completeLogin(backendUser: LoginUser): boolean {
-  if (
-    !backendUser.isActive ||
-    !backendUser.tokenAdmin ||
-    backendUser.role !== 'SuperAdmin'
-  ) {
-    return false;
-  }
-
-  this.accessToken.set(backendUser.tokenAdmin);
-
-  this.currentUser.set({
-    id: String(backendUser.userId),
-    email: backendUser.email,
-    role: 'admin',
-  });
-
-  return true;
- }
+  readonly currentUser = this.user.asReadonly();
+  readonly isSignedIn = computed(() => this.currentUser() !== null && !!this.accessToken());
 
 
 
-  // Demo accounts for testing purposes. In a real application, these would be managed by a backend service.
-  private readonly accounts = signal<DemoAccount[]>(DEMO_ACCOUNTS);
-  readonly isSignedIn = computed(() => {
-    return this.currentUser() !== null && !!this.accessToken();
-  });
-  readonly staffAccounts = computed<StaffAccount[]>(() =>
-    this.accounts()
-      .filter((account) => account.user.role === 'staff')
-      .map((account) => ({
-        id: account.user.id,
-        name: account.name ?? account.email,
-        email: account.email,
-        status: account.status ?? 'active',
-        createdAt: account.createdAt ?? null,
-        createdBy: account.createdBy ?? null,
-        lastLoginAt: account.lastLoginAt ?? null,
-      })),
-  );
-  
   private resolveReady!: () => void;
   readonly ready = new Promise<void>((resolve) => {
     this.resolveReady = resolve;
   });
 
-  private readonly storageReady = signal(false);
-
   constructor() {
+    // Session storage is only available in the browser, after rendering.
     afterNextRender(() => {
-      try {
-        const savedAccounts = localStorage.getItem('library-auth-accounts');
-
-        if (savedAccounts) {
-          const parsed: unknown = JSON.parse(savedAccounts);
-
-          if (Array.isArray(parsed)) {
-            this.accounts.set(parsed as DemoAccount[]);
-          }
-        }
-
-        const savedUser = localStorage.getItem('library-current-user');
-
-        if (savedUser) {
-          const parsed: unknown = JSON.parse(savedUser);
-
-          if (
-            typeof parsed === 'object' &&
-            parsed !== null &&
-            'id' in parsed &&
-            'email' in parsed &&
-            'role' in parsed
-          ) {
-            const storedUser = parsed as User;
-            const account = this.accounts().find(
-              (item) => item.user.id === storedUser.id && item.status !== 'disabled',
-            );
-            if (account) this.currentUser.set(account.user);
-          }
-        }
-      } catch {
-        // If saved data cannot be read, keep the demo accounts.
-      } finally {
-        this.storageReady.set(true);
+      void this.restoreSession().finally(() => {
         this.resolveReady();
-      }
-  
-    });
-    
-
-    effect(() => {
-      if (!this.storageReady()) return;
-
-      try {
-        localStorage.setItem(
-          'library-auth-accounts',
-          JSON.stringify(this.accounts()),
-        );
-
-        const user = this.currentUser();
-
-        if (user) {
-          localStorage.setItem('library-current-user', JSON.stringify(user));
-        } else {
-          localStorage.removeItem('library-current-user');
-        }
-      } catch {
-        // The browser may prevent localStorage from being used.
-      }
+      });
     });
   }
 
-  signIn(email: string, password: string): boolean {
-    const account = this.accounts().find(
-      (item) =>
-        item.email.toLowerCase() === email.trim().toLowerCase() &&
-        item.password === password &&
-        item.status !== 'disabled',
-    );
+  private readonly authApiBaseUrl = environment.authApiBaseUrl;
+  private readonly sharedApiBaseUrl = environment.sharedApiBaseUrl;
 
-    if (!account) return false;
-
-    if (account.user.role === 'staff') {
-      const lastLoginAt = new Date().toISOString();
-      this.accounts.update((accounts) => accounts.map((item) =>
-        item.user.id === account.user.id ? { ...item, lastLoginAt } : item,
-      ));
-    }
-    this.currentUser.set(account.user);
-    return true;
+  login(email: string, password: string) {
+    return this.http.post<LoginResponse>(`${this.authApiBaseUrl}/LoginExternal`, {
+      email: email.trim(),
+      password,
+    });
   }
 
-  emailIsRegistered(email: string): boolean {
-    const normalizedEmail = email.trim().toLowerCase();
+  // Retrieve the logged-in user's active library permissions.
+  getMyLibraryPermissions() {
+    const token = this.getAccessToken();
 
-    return this.accounts().some(
-      (account) => account.email.toLowerCase() === normalizedEmail,
+    return this.http.get<LibraryPermissionsResponse>(`${this.sharedApiBaseUrl}/UserRoles/GetMyLibraryPermissions`).pipe(tap((response) => {
+      // Ignore a response belonging to an older session.
+      if (this.getAccessToken() !== token) return;
+
+      this.permissionRecords.set(response.status && response.body !== null ? response.body.filter((permission) => permission.isActive): [],);}),
     );
   }
 
-  private nextUserId(): string {
-    const highest = this.accounts().reduce((current, account) => {
-      const match = /^USR-(\d+)$/.exec(account.user.id);
-      return match ? Math.max(current, Number(match[1])) : current;
-    }, 0);
-    return `USR-${String(highest + 1).padStart(3, '0')}`;
+  // Check permissions already loaded for the current session.
+  hasPermission( module: string, action: 'view' | 'create' | 'edit' | 'delete',): boolean {
+    const fields = { view: 'canView', create: 'canCreate', edit: 'canEdit', delete: 'canDelete' } as const;
+
+    return ( this.isSignedIn() && this.libraryPermissions().some(
+      (permission) => permission.isActive && permission.module === module && permission[fields[action]])
+    );
   }
 
-  private canCreateStaff(): boolean {
-    const user = this.currentUser();
-    return !!user && this.isSignedIn() && (user.role === 'admin' || user.role === 'staff');
+  getAccessToken(): string | null {
+    return this.accessToken();
   }
 
-  createStaffAccount(name: string, email: string, password: string): string | null {
-    if (!this.canCreateStaff()) return 'Only an active admin or staff account can create staff.';
-
-    const trimmedName = name.trim();
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!trimmedName || !normalizedEmail || password.length < 8) {
-      return 'Enter a name, email, and password of at least 8 characters.';
-    }
-    if (this.emailIsRegistered(normalizedEmail)) return 'That email is already registered.';
-
-    const user: User = { id: this.nextUserId(), email: normalizedEmail, role: 'staff' };
-    this.accounts.update((accounts) => [
-      ...accounts,
-      {
-        email: normalizedEmail,
-        password,
-        user,
-        name: trimmedName,
-        status: 'active',
-        createdAt: new Date().toISOString(),
-        createdBy: this.currentUser()!.id,
-      },
-    ]);
-    return null;
+  changePassword(request: ChangePasswordRequest) {
+    return this.http.post<PasswordResponse>(`${this.authApiBaseUrl}/ChangePassword`, request);
   }
 
-  setStaffActive(id: string, active: boolean): string | null {
-    if (this.currentUser()?.role !== 'admin' || !this.isSignedIn()) {
-      return 'Only an admin can manage staff accounts.';
-    }
-    const account = this.accounts().find((item) => item.user.id === id && item.user.role === 'staff');
-    if (!account) return 'Staff account not found.';
-    this.accounts.update((accounts) => accounts.map((item) =>
-      item.user.id === id ? { ...item, status: active ? 'active' : 'disabled' } : item,
-    ));
-    return null;
+  forgotPassword(email: string) {
+    return this.http.post<PasswordResponse>(`${this.authApiBaseUrl}/ForgotPassword`, {
+      email: email.trim(),
+    });
   }
 
-  updateStaffAccount(id: string, name: string, email: string): string | null {
-    if (this.currentUser()?.role !== 'admin' || !this.isSignedIn()) {
-      return 'Only an admin can manage staff accounts.';
-    }
-
-    const trimmedName = name.trim();
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!trimmedName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      return 'Enter a name and valid email address.';
-    }
-    if (this.accounts().some((item) =>
-      item.user.id !== id && item.email.toLowerCase() === normalizedEmail,
-    )) {
-      return 'That email is already registered.';
-    }
-    if (!this.accounts().some((item) => item.user.id === id && item.user.role === 'staff')) {
-      return 'Staff account not found.';
-    }
-
-    this.accounts.update((accounts) => accounts.map((item) =>
-      item.user.id === id
-        ? { ...item, name: trimmedName, email: normalizedEmail, user: { ...item.user, email: normalizedEmail } }
-        : item,
-    ));
-    return null;
+  resetPassword(request: ResetPasswordRequest) {
+    return this.http.post<PasswordResponse>(`${this.authApiBaseUrl}/ResetPassword`, {
+      ...request,
+      code: request.code.trim(),
+    });
   }
 
-  resetStaffPassword(id: string, password: string): string | null {
-    if (this.currentUser()?.role !== 'admin' || !this.isSignedIn()) {
-      return 'Only an admin can manage staff accounts.';
-    }
-    if (password.length < 8) return 'Password must have at least 8 characters.';
-    if (!this.accounts().some((item) => item.user.id === id && item.user.role === 'staff')) {
-      return 'Staff account not found.';
-    }
-    this.accounts.update((accounts) => accounts.map((item) =>
-      item.user.id === id ? { ...item, password } : item,
-    ));
-    return null;
-  }
-// Register a new member account with the provided email, password, and member ID
-  registerMemberAccount(email: string, password: string, memberId: string): boolean {
-    const normalizedEmail = email.trim().toLowerCase();
+  completeLogin(backendUser: LoginUser): boolean {
+    // Translate confirmed backend roles into the existing UI categories.
+    let role: User['role'] | null = null;
 
-    if (!normalizedEmail || !password || !memberId || this.emailIsRegistered(normalizedEmail)) {
+  switch (backendUser.role) { 
+    case 'SuperAdmin': case 'Admin': role = 'admin'; break;
+
+    case 'Librarian': role = 'staff';
+      break;
+
+    case 'Teacher': case 'Student': role = 'member';
+      break;
+  }
+
+    if (!backendUser.isActive || !backendUser.tokenAdmin.trim() || role === null || !Number.isInteger(backendUser.userId) || backendUser.userId <= 0 || !backendUser.email.trim()) {
       return false;
     }
 
-    const user: User = {
-      id: this.nextUserId(),
-      email: normalizedEmail,
-      role: 'member',
-      memberId,
-    };
+  const user: User = {
+   id: String(backendUser.userId), email: backendUser.email, role,
+  };
+    
+    this.permissionRecords.set([]);
+    this.user.set(user);
+    this.accessToken.set(backendUser.tokenAdmin);
 
-    this.accounts.update((accounts) => [
-      ...accounts,
-      { email: normalizedEmail, password, user },
-    ]);
-
-    this.currentUser.set(user);
+    try {
+      const session: AuthSession = { user, token: backendUser.tokenAdmin };
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    } catch {
+      // Login remains usable in memory if browser storage is unavailable.
+    }
     return true;
   }
 
   signOut(): void {
+    this.permissionRecords.set([]);
+    this.user.set(null);
     this.accessToken.set(null);
-    this.currentUser.set(null);
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      // The in-memory session is still cleared when storage is unavailable.
+    }
   }
+
+  private async restoreSession(): Promise<void> {
+    let restoringToken: string | null = null;
+
+    try {
+      const saved = sessionStorage.getItem(SESSION_KEY);
+      if (!saved) return;
+
+      const parsed: unknown = JSON.parse(saved);
+
+      if (!isAuthSession(parsed)) {
+        this.signOut();
+        return;
+      }
+
+      restoringToken = parsed.token;
+
+      this.user.set({id: parsed.user.id, email: parsed.user.email, role: parsed.user.role});
+      this.accessToken.set(parsed.token);
+
+      // Fetch current permissions rather than trusting saved permissions.
+      const response = await firstValueFrom(
+        this.getMyLibraryPermissions(),
+      );
+
+      // An older request must not affect a newer login.
+      if (this.getAccessToken() !== restoringToken) return;
+
+      if (!response.status || response.body === null) {
+        this.signOut();
+      }
+    } catch {
+      if (restoringToken === null || this.getAccessToken() === restoringToken ) {
+        this.signOut(); 
+      }
+    }
+  }
+
 }

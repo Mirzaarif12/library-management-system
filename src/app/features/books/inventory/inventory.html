@@ -1,0 +1,77 @@
+<section class="inventory-page" aria-labelledby="inventory-title" [attr.aria-busy]="loading() || saving()">
+  <header class="page-header"><div><p class="eyebrow">COLLECTION CARE</p><h2 #pageHeading id="inventory-title" tabindex="-1">Inventory</h2><p>Track physical copies, locations and repair outcomes.</p></div><button type="button" (click)="load()" [disabled]="loading() || saving()">Refresh</button></header>
+  @if (feedback()) { <p class="success-message" role="status">{{ feedback() }}</p> }
+  @if (error()) { <p class="error-message" role="alert">{{ error() }}</p> }
+  @if (warning()) { <p class="warning-message" role="status">{{ warning() }}</p> }
+  @if (needsRefresh()) { <p class="warning-message" role="status">Refresh to confirm the latest inventory state before retrying.</p> }
+  @if (!loading() && !error()) {
+    <dl class="inventory-summary">
+      <div><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><path d="M4 3h6v18H4zM14 3h6v18h-6zM4 7h6M14 7h6" /></svg>Physical copies</dt><dd>{{ rows().length }}</dd></div>
+      <div><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>Available</dt><dd>{{ availableCount() }}</dd></div>
+      <div class="damage-tone"><dt><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><path d="m14 6 4 4M5 21l-2-2L14 8a5 5 0 0 1 6-6l-3 3 2 2 3-3a5 5 0 0 1-6 6Z" /></svg>Damaged / awaiting resolution</dt><dd>{{ damagedCount() }}</dd></div>
+    </dl>
+  }
+  <section class="card" aria-labelledby="copies-heading">
+    <div class="toolbar"><div><h3 id="copies-heading">Physical copies</h3><p>Borrowed and reserved copies are managed through circulation.</p></div><div class="controls">
+      <label><span class="visually-hidden">Search inventory</span><input type="search" placeholder="Search title, barcode or location..." [value]="search()" (input)="setSearch($event)" /></label>
+      <label><span class="visually-hidden">Filter copies by status</span><select [value]="filter()" (change)="setFilter($event)"><option value="all">All statuses</option><option value="available">Available</option><option value="borrowed">Borrowed</option><option value="hold">On hold</option><option value="damaged">Damaged</option><option value="lost">Lost</option><option value="discarded">Discarded</option></select></label>
+    </div></div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Physical copy inventory">
+      <table><caption class="visually-hidden">Physical copies and inventory actions</caption><thead><tr><th scope="col">No.</th><th scope="col">Book</th><th scope="col">Barcode</th><th scope="col">Status</th><th scope="col">Location</th><th scope="col">Actions</th></tr></thead>
+        <tbody>
+          @if (loading()) { <tr><td colspan="6" class="empty">Loading inventory...</td></tr> }
+          @else if (error()) { <tr><td colspan="6" class="empty">Inventory is unavailable. Please refresh.</td></tr> }
+          @else {
+            @for (copy of visible(); track copy.id; let index = $index) {
+              <tr><td>{{ (currentPage() - 1) * pageSize + index + 1 }}</td><td><strong>{{ copy.title }}</strong></td><td>{{ copy.barcode }}</td><td><span class="badge" [class.damage-tone]="copy.status === 'damaged'" [class.loss-tone]="copy.status === 'lost' || copy.status === 'discarded'">{{ copy.status === 'hold' ? 'On hold' : copy.status }}</span></td><td>{{ locationName(copy.locationId) }}</td>
+                <td><div class="row-actions">
+                  <button type="button" [disabled]="saving()" [attr.aria-label]="'View history for barcode ' + copy.barcode" (click)="open(copy, 'history', $event)">History</button>
+                  @if (canEdit() && copy.status === 'damaged') { <button type="button" class="primary" [disabled]="!canChange()" [attr.aria-label]="'Complete repair for barcode ' + copy.barcode" (click)="open(copy, 'repair', $event)">Complete repair</button> }
+                  @if (canEdit() && copy.status === 'available') { <button type="button" [disabled]="!canChange() || !hasDestination(copy)" [attr.aria-label]="'Move barcode ' + copy.barcode" (click)="open(copy, 'move', $event)">Move</button> }
+                  @if (canEdit() && editable(copy)) { <button type="button" class="damage-button" [disabled]="!canChange()" [attr.aria-label]="'Change status of barcode ' + copy.barcode" (click)="open(copy, 'status', $event)">Change status</button> }
+                </div></td>
+              </tr>
+            } @empty { <tr><td colspan="6" class="empty">No copies match this view.</td></tr> }
+          }
+        </tbody>
+      </table>
+    </div>
+    <footer class="table-footer"><p role="status">{{ filtered().length }} matching copies</p><nav aria-label="Inventory pages"><button type="button" [disabled]="currentPage() <= 1 || loading()" (click)="changePage(-1)">Previous</button><span>Page {{ currentPage() }} of {{ pageCount() }}</span><button type="button" [disabled]="currentPage() >= pageCount() || loading()" (click)="changePage(1)">Next</button></nav></footer>
+  </section>
+</section>
+
+<dialog #inventoryDialog class="inventory-dialog" [class.history-dialog]="mode() === 'history'" [class.damage-dialog]="mode() === 'status'" aria-labelledby="inventory-dialog-title" aria-describedby="inventory-dialog-description" (cancel)="onCancel($event)" (close)="onClose()" [attr.aria-busy]="saving() || historyLoading()">
+  <header class="dialog-header"><p class="eyebrow">COPY MANAGEMENT</p><h2 id="inventory-dialog-title" tabindex="-1">{{ mode() === 'history' ? 'Copy history' : mode() === 'repair' ? 'Complete repair' : mode() === 'move' ? 'Move physical copy' : 'Change copy status' }}</h2>
+    <p id="inventory-dialog-description">{{ mode() === 'history' ? 'Recorded status changes, movements and condition assessments.' : mode() === 'repair' ? 'Confirm the repair is complete and this physical copy can be borrowed again.' : mode() === 'move' ? 'Move this available copy to a different active location.' : 'Record a status change with a reason. This does not assess charges. Use Returns for an active loan. Discarded copies cannot be restored through this operation.' }}</p>
+  </header>
+  @if (selected(); as copy) {
+    <form (submit)="$event.preventDefault(); save()">
+      <div class="dialog-body">
+        <div class="selected-copy"><strong>{{ title(copy) }}</strong><span>Barcode {{ copy.barcode }}</span><span>{{ copy.status }} &middot; {{ locationName(copy.locationId) }}</span></div>
+        @if (dialogError()) { <p id="inventory-error" class="error-message" role="alert" tabindex="-1">{{ dialogError() }}</p> }
+        @if (mode() === 'history') {
+          @if (historyLoading()) { <p role="status">Loading history...</p> }
+          @else if (!dialogError()) {
+            <div class="table-wrap history-wrap" tabindex="0" role="region" aria-label="Copy movement and condition history"><table><caption class="visually-hidden">History for barcode {{ copy.barcode }}</caption><thead><tr><th scope="col">Date</th><th scope="col">Action</th><th scope="col">Status</th><th scope="col">Location</th><th scope="col">Notes / assessment</th><th scope="col">Recorded by</th></tr></thead><tbody>
+              @for (entry of history(); track entry.id) {
+                <tr><td>{{ entry.adjustDate | date:'dd MMM yyyy, HH:mm' }}</td><td>{{ entry.action === 'move' ? 'Relocation' : 'Status change' }}</td><td>{{ entry.previousStatus }} &rarr; {{ entry.newStatus }}</td><td>{{ locationName(entry.previousLocationId) }} @if (entry.previousLocationId !== entry.newLocationId) { &rarr; {{ locationName(entry.newLocationId) }} }</td><td><p class="history-notes">{{ entry.notes }}</p>@if (entry.borrowingId !== null) { <small>Loan #{{ entry.borrowingId }}</small> }@if (entry.damageSeverity) { <small>Severity: {{ entry.damageSeverity }}</small> }@if (entry.borrowerResponsible !== null) { <small>Borrower responsible: {{ entry.borrowerResponsible ? 'Yes' : 'No' }}</small> }</td><td>{{ actorName(entry.adjustedByUserId) }}</td></tr>
+              } @empty { <tr><td colspan="6" class="empty">No inventory adjustments have been recorded for this copy.</td></tr> }
+            </tbody></table></div>
+          }
+        } @else {
+          <fieldset [disabled]="saving() || needsRefresh()"><legend class="visually-hidden">Inventory adjustment details</legend>
+            @if (mode() === 'move') {
+              <label>New location<select [formField]="adjustmentForm.locationId"><option value="">Choose another active location</option>@for (location of destinations(); track location.id) { <option [value]="location.id">{{ location.floor }} / {{ location.rack }} / {{ location.shelf }}</option> }</select></label>
+            } @else {
+              @if (mode() === 'repair') { <p class="success-message">Damaged &rarr; Available</p> } @else { <label>New status<select [formField]="adjustmentForm.targetStatus"><option value="">Choose a status</option>@for (status of statusChoices(); track status) { <option [value]="status">{{ status }}</option> }</select></label> }
+              <label>Related closed loan (optional)<select [formField]="adjustmentForm.borrowingId"><option value="">No loan link</option>@for (loan of relatedLoans(); track loan.id) { <option [value]="loan.id">Loan #{{ loan.id }} &middot; {{ loan.borrowingStatus }} &middot; {{ loan.borrowedDate | date:'dd MMM yyyy' }}</option> }</select></label>
+            }
+            <label>{{ mode() === 'repair' ? 'Repair completion notes' : 'Reason for this adjustment' }}<textarea [formField]="adjustmentForm.notes" rows="4" aria-describedby="adjustment-help"></textarea></label><small id="adjustment-help">Explain the work or reason in up to 500 characters.</small>
+          </fieldset>
+          @if (needsRefresh()) { <p class="warning-message">Close this form and refresh before retrying.</p> }
+        }
+      </div>
+      <footer class="dialog-footer"><button type="button" [disabled]="saving()" (click)="closeDialog()">{{ mode() === 'history' ? 'Close' : 'Cancel' }}</button>@if (mode() !== 'history') { <button type="submit" class="primary" [disabled]="!canChange()">{{ saving() ? 'Saving...' : mode() === 'repair' ? 'Confirm repair completed' : mode() === 'move' ? 'Confirm move' : 'Confirm status change' }}</button> }</footer>
+    </form>
+  }
+</dialog>

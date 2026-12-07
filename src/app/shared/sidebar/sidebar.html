@@ -1,7 +1,7 @@
 @if (currentUser(); as user) {
   <nav aria-label="Main navigation">
     <div class="sidebar-brand">
-        <span class="brand-mark" aria-hidden="true">✦</span>
+        <span class="brand-mark" aria-hidden="true">&#10022;</span>
         <p>Library<br />Management<br />System</p>
     </div>
     
@@ -13,37 +13,59 @@
       Books
     </a>
 
-    @if (user.role === 'member') {
-    <a routerLink="/my-loans" routerLinkActive="active" ariaCurrentWhenActive="page">
-        My loans
-    </a>
+     <a routerLink="/my-loans" routerLinkActive="active" ariaCurrentWhenActive="page">
+       My loans
+     </a>
 
-    <a routerLink="/my-reservations" routerLinkActive="active" ariaCurrentWhenActive="page">
-        My reservations
-    </a>
+     <a routerLink="/my-reservations" routerLinkActive="active" ariaCurrentWhenActive="page">
+      My reservations
+     </a>
+    
+
+    @if ((user.role === 'admin' || user.role === 'staff') && (authService.hasPermission('LibraryMaterialTypes', 'view') || authService.hasPermission('LibraryLocations', 'view'))) {
+      <a routerLink="/master-data" routerLinkActive="active" ariaCurrentWhenActive="page">
+        Master Data
+      </a>
     }
 
-    @if (user.role === 'admin' || user.role === 'staff') {
+    @if ((user.role === 'admin' || user.role === 'staff') && authService.hasPermission('LibraryPolicies', 'view')) {
+      <a routerLink="/policies" routerLinkActive="active" ariaCurrentWhenActive="page">Library policy</a>
+    }
+    @if (user.role === 'admin' && authService.hasPermission('LibraryUserSuspensions', 'view')) {
       <a routerLink="/staff-accounts" routerLinkActive="active" ariaCurrentWhenActive="page">
-        Staff accounts
+       Staff accounts
       </a>
-
+    }
+    @if ((user.role === 'admin' || user.role === 'staff') && authService.hasPermission('LibraryUserSuspensions', 'view')) {
       <a routerLink="/members" routerLinkActive="active" ariaCurrentWhenActive="page">
         Members
       </a>
+    }
 
+    @if (authService.hasPermission('LibraryBorrowings', 'view')) {
       <a routerLink="/borrowings" routerLinkActive="active" ariaCurrentWhenActive="page">
         Borrowings
       </a>
+    }
 
+    @if (authService.hasPermission('LibraryBorrowings', 'view') && authService.hasPermission('LibraryBorrowings', 'edit')) {
       <a routerLink="/returns" routerLinkActive="active" ariaCurrentWhenActive="page">
         Returns
       </a>
+    }
 
+    @if ((user.role === 'admin' || user.role === 'staff') && authService.hasPermission('LibraryMemberCharges', 'view')) {
+      <a routerLink="/member-charges" routerLinkActive="active" ariaCurrentWhenActive="page">Member charges</a>
+    }
+
+    @if (authService.hasPermission('LibraryReservations', 'view')) {
       <a routerLink="/reservations" routerLinkActive="active" ariaCurrentWhenActive="page">
         Reservations
-     </a>
+      </a>
+    }
 
+    @if ((user.role === 'admin' || user.role === 'staff') && authService.hasPermission('LibraryInventoryAdjustments', 'view')) {
+      <a routerLink="/inventory" routerLinkActive="active" ariaCurrentWhenActive="page">Inventory</a>
     }
 
     @if (user.role === 'admin') {

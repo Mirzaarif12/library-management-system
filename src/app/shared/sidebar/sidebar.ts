@@ -9,5 +9,6 @@ import { AuthService } from '../../features/auth/authservice';
   templateUrl: './sidebar.html',
 })
 export class Sidebar {
-  protected readonly currentUser = inject(AuthService).currentUser;
+  protected readonly authService = inject(AuthService);
+  protected readonly currentUser = this.authService.currentUser;
 }

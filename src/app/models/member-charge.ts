@@ -16,3 +16,27 @@ export interface MemberCharge {
   waivedAt?: string | null;
   waiverReason?: string | null;
 }
+
+export type PaymentMethod = 'cash' | 'bank_transfer' | 'qr';
+
+export interface ApiMemberCharge {
+  id: number;
+  borrowingId: number;
+  reason: string;
+  amount: number;
+  issuedDate: string;
+  paymentDueDate: string | null;
+  chargeStatus: string;
+  issuedByUserId: number;
+  createdTime: string;
+  inventoryAdjustmentId: number | null;
+  damageRuleId: number | null;
+  replacementCostAtAssessment: number | null;
+  damageSeverity: string | null;
+  calculationType: string | null;
+  calculationValue: number | null;
+  paymentMethod: string | null;
+  paymentProof: string | null;
+  paymentRecordedByUserId: number | null;
+  paymentDate: string | null;
+}

@@ -1,0 +1,81 @@
+<section class="master-page" aria-labelledby="master-title">
+  <nav class="master-tabs" aria-label="Master Data navigation"><a routerLink="/master-data">Back to Master Data</a></nav>
+  <header class="page-header">
+    <div><h2 #pageHeading id="master-title" tabindex="-1">Material types</h2><p>Manage material types used in the book catalogue.</p></div>
+    <div class="actions">
+      <button type="button" [disabled]="loading() || saving() || !canView()" (click)="loadTypes()">Refresh</button>
+      @if (canView() && canCreate()) {
+        <button class="primary" type="button" [disabled]="loading() || saving() || !!error()" (click)="openForm(null, $event)">Add material type</button>
+      }
+    </div>
+  </header>
+  <p class="feedback" role="status">{{ message() }}</p>
+  @if (!canView()) {
+    <p role="alert">You do not have access to material type management.</p>
+  } @else if (loading() && !loaded()) {
+    <p role="status">Loading material types...</p>
+  } @else if (error()) {
+    <p role="alert">{{ error() }}</p>
+  } @else {
+    @if (loading()) { <p role="status">Refreshing material types...</p> }
+    <div class="stats" role="group" aria-label="Material type statistics" [attr.aria-busy]="loading()">
+      <article><p>Total types</p><strong>{{ types().length }}</strong></article>
+      <article><p>Active types</p><strong>{{ activeCount() }}</strong></article>
+      <article><p>Inactive types</p><strong>{{ types().length - activeCount() }}</strong></article>
+    </div>
+    <section class="panel" aria-labelledby="types-title" [attr.aria-busy]="loading()">
+      <div class="toolbar">
+        <h3 id="types-title">Material types</h3>
+        <div class="controls">
+          <label>Search<input type="search" placeholder="Search by name" [value]="search()" (input)="setSearch($event)" /></label>
+          <label>Status<select [value]="statusFilter()" (change)="setStatus($event)"><option value="all">All</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+        </div>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Material types table">
+        <table>
+          <caption class="visually-hidden">Material types, status and available management actions</caption>
+          <thead><tr><th scope="col">No.</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col">Updated</th><th scope="col">Actions</th></tr></thead>
+          <tbody>
+            @for (item of filteredTypes(); track item.id; let index = $index) {
+              <tr>
+                <td>{{ index + 1 }}</td><th scope="row">{{ item.name }}</th>
+                <td><span class="badge" [class.inactive]="!item.isActive">{{ item.isActive ? 'Active' : 'Inactive' }}</span></td>
+                <td>{{ item.createdTime | date:'dd MMM yyyy' }}</td><td>{{ item.updatedTime ? (item.updatedTime | date:'dd MMM yyyy') : '—' }}</td>
+                <td><div class="actions">
+                  @if (canEdit()) {
+                    <button type="button" [disabled]="loading() || saving()" [attr.aria-label]="'Rename ' + item.name" (click)="openForm(item, $event)">Rename</button>
+                    <button type="button" [disabled]="loading() || saving()" [class.warning]="item.isActive" [attr.aria-label]="(item.isActive ? 'Deactivate ' : 'Activate ') + item.name" (click)="openStatus(item, $event)">{{ item.isActive ? 'Deactivate' : 'Activate' }}</button>
+                  } @else { <span>View only</span> }
+                </div></td>
+              </tr>
+            } @empty { <tr><td class="empty" colspan="6">No material types match your filter.</td></tr> }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  }
+</section>
+
+<dialog #typeDialog aria-labelledby="type-dialog-title" (cancel)="onCancel($event)" (close)="onClose()">
+  <h3 id="type-dialog-title" tabindex="-1">{{ action() === 'status' ? 'Change material type status' : selected() ? 'Rename material type' : 'Add material type' }}</h3>
+  <p class="dialog-error" role="alert">{{ dialogError() }}</p>
+  <form (submit)="$event.preventDefault(); save()" [attr.aria-busy]="saving()">
+    @if (action() === 'name') {
+      <label class="field" for="type-name">Name</label>
+      <input id="type-name" [formField]="nameForm.name" [readOnly]="saving()" aria-describedby="name-help name-errors" />
+      <p id="name-help">Up to 50 characters.</p>
+      <div id="name-errors" role="status">
+        @if (nameForm.name().touched()) {
+          @for (error of nameForm.name().errors(); track $index) { <p class="validation-error">{{ error.message }}</p> }
+        }
+      </div>
+    } @else if (selected(); as item) {
+      <p>{{ item.isActive ? 'Deactivate' : 'Activate' }} <strong>{{ item.name }}</strong>?</p>
+      @if (item.isActive) { <p>Deactivation removes this type from choices for new book records.</p> }
+    }
+    <footer class="actions">
+      <button type="button" [disabled]="saving()" (click)="closeDialog()">Cancel</button>
+      <button class="primary" type="submit" [disabled]="saving() || !!error()">{{ saving() ? 'Saving...' : action() === 'status' ? 'Confirm status change' : 'Save material type' }}</button>
+    </footer>
+  </form>
+</dialog>

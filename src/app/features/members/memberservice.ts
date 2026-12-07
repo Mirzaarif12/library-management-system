@@ -70,43 +70,4 @@ export class MemberService {
     },
 ]);
 
-    registerMember(details: Pick<Member, 'name' | 'icNo' | 'email' | 'phone'>): Member | null {
-    const email = details.email.trim();
-    const icNo = details.icNo.trim();
-
-    const alreadyExists = this.members().some(
-        (member) =>
-        member.email.toLowerCase() === email.toLowerCase() ||
-        member.icNo.toLowerCase() === icNo.toLowerCase(),
-    );
-
-    if (alreadyExists) return null;
-
-    const highestId = this.members().reduce((highest, member) => {
-        const match = /^MB-(\d+)$/.exec(member.id);
-        return match ? Math.max(highest, Number(match[1])) : highest;
-    }, 0);
-
-    const today = new Date();
-    const registrationDate = [
-        today.getFullYear(),
-        String(today.getMonth() + 1).padStart(2, '0'),
-        String(today.getDate()).padStart(2, '0'),
-    ].join('-');
-
-    const newMember: Member = {
-        id: `MB-${String(highestId + 1).padStart(3, '0')}`,
-        name: details.name.trim(),
-        icNo,
-        email,
-        phone: details.phone.trim(),
-        registrationDate,
-        status: 'active',
-        borrowingLimit: 5,
-    };
-
-    this.members.update((members) => [...members, newMember]);
-    return newMember;
-    }
 }
-

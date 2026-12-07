@@ -1,76 +1,204 @@
-import { Component, computed, inject, signal } from '@angular/core';
-import type { Book } from '../../models/book';
+import { Component, DestroyRef, afterNextRender, computed, inject, signal, ElementRef, Injector, viewChild } from '@angular/core';
+import { CurrencyPipe } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AuthService } from '../auth/authservice';
-import { BorrowingService } from '../borrowings/borrowingservice';
-import { ReservationService } from '../reservations/reservationservice';
 import { BookService } from './bookservice';
-import type { InventoryAdjustmentReason } from '../../models/inventory-adjustment';
-import { InventoryService } from './inventoryservice';
-import { NgOptimizedImage } from '@angular/common';
+import { form, FormField, required, maxLength, min, max, validate } from '@angular/forms/signals';
+import type { ApiBook, ApiBookCopy, ApiMaterialType, ApiLocation, BookFormValue, CreateBookRequest, CreateBookCopyRequest } from '../../models/book';
 
 @Component({
   selector: 'app-books',
-  imports: [NgOptimizedImage],
+  imports: [CurrencyPipe, FormField],
   templateUrl: './books.html',
   styleUrls: ['./books.css', './member-books.css'],
 })
+
 export class Books {
   private readonly bookService = inject(BookService);
   private readonly authService = inject(AuthService);
-  private readonly borrowingService = inject(BorrowingService);
-  private readonly reservationService = inject(ReservationService);
-  private readonly inventoryService = inject(InventoryService);
+  private readonly destroyRef = inject(DestroyRef);
 
+  // Used to move keyboard focus when opening and closing the form.
+  private readonly injector = inject(Injector);
+  private readonly addBookButton = viewChild<ElementRef<HTMLButtonElement>>('addBookButton');
+  private readonly copyDetailsDialog = viewChild<ElementRef<HTMLDialogElement>>('copyDetailsDialog');
+  protected readonly viewingCopiesBook = signal<ApiBook | null>(null);
+  private copyDetailsTrigger: HTMLButtonElement | null = null;
+
+  // Book records and request state.
+  protected readonly apiBooks = signal<ApiBook[]>([]);
+  protected readonly booksLoading = signal(true);
+  protected readonly booksError = signal('');
+
+  // Physical copies and their loading state.
+  private readonly apiBookCopies = signal<ApiBookCopy[]>([]);
+  protected readonly copiesLoading = signal(true);
+  protected readonly copiesError = signal('');
+
+  // Material types used by catalogue labels and book forms.
+  protected readonly apiMaterialTypes = signal<ApiMaterialType[]>([]);
+  protected readonly materialTypesLoading = signal(true);
+  protected readonly materialTypesError = signal('');
+
+  // Keep all locations for lookup, including historical inactive locations.
+  private readonly apiLocations = signal<ApiLocation[]>([]);
+  protected readonly locationsLoading = signal(false);
+  protected readonly locationsError = signal('');
+
+  // Catalogue display controls.
   protected readonly searchText = signal('');
   protected readonly selectedCategory = signal('All');
-  protected readonly availabilityFilter = signal<'all' | 'available' | 'unavailable'>('all');
+  protected readonly sortOrder = signal<'title-asc' | 'title-desc' | 'author-asc'>('title-asc');
+  protected readonly viewMode = signal<'list' | 'grid'>('list');
 
-  protected readonly isMember = computed(
-    () => this.authService.currentUser()?.role === 'member',
-  );
+  // Null means creating; a number identifies the book being edited.
+  protected readonly editingBookId = signal<number | null>(null);
 
-  protected readonly canManageBooks = computed(() => {
-    const role = this.authService.currentUser()?.role;
-    return role === 'admin' || role === 'staff';
+  // Add Book form state.
+  protected readonly showBookForm = signal(false);
+  protected readonly savingBook = signal(false);
+  protected readonly saveBookError = signal('');
+  protected readonly saveBookMessage = signal('');
+
+  // Start with empty fields rather than automatically choosing values.
+  private readonly emptyBookDraft: BookFormValue = {
+    title: '',
+    author: '',
+    category: '',
+    isbn: '',
+    publisher: '',
+    publicationYear: null,
+    replacementCost: null,
+    materialTypeId: '',
+  };
+
+  private readonly bookDraft = signal<BookFormValue>({ ...this.emptyBookDraft });
+
+  // The selected book determines which title receives the new copy.
+  protected readonly copyBook = signal<ApiBook | null>(null);
+  protected readonly savingCopy = signal(false);
+  protected readonly copyError = signal('');
+  protected readonly copyMessage = signal('');
+
+  // Remember the opening button so Cancel can restore keyboard focus.
+  private copyFormTrigger: HTMLButtonElement | null = null;
+  private bookFormTrigger: HTMLButtonElement | null = null;
+
+  // Both fields are strings in the form; locationId is converted on submission.
+  private readonly copyDraft = signal({
+    barcode: '', locationId: '',
   });
 
-  protected readonly reservationError = signal('');
-  protected readonly reservationSuccess = signal('');
+  // These values control presentation. The backend enforces permissions.
+  protected readonly isMember = computed(() => this.authService.currentUser()?.role === 'member');
 
+  protected readonly canCreateBook = computed(() => this.authService.hasPermission('LibraryBooks', 'create'));
+
+  protected readonly canEditBook = computed(() => this.authService.hasPermission('LibraryBooks', 'edit'));
+
+  protected readonly canCreateCopy = computed(() => this.authService.hasPermission('LibraryBookCopies', 'create'));
+
+  protected readonly canManageBooks = computed(() => this.canCreateBook() || this.canEditBook() || this.canCreateCopy());
+
+  // Only active material types can be selected for a new book.
+  protected readonly activeMaterialTypes = computed(() => this.apiMaterialTypes().filter((type) => type.isActive));
+
+  // New copies can only be assigned to active locations.
+  protected readonly activeLocations = computed(() => this.apiLocations().filter((location) => location.isActive));
+
+  // Book and copy forms share the same permission and busy-state checks.
+  private readonly canStartForm = computed(() =>
+      this.canManageBooks() &&
+      !this.showBookForm() &&
+      !this.copyBook() &&
+      !this.savingBook() &&
+      !this.savingCopy(),
+  );
+
+  protected readonly canOpenBookForm = computed(() =>
+      this.canStartForm() &&
+      !this.materialTypesLoading() &&
+      !this.materialTypesError() &&
+      this.activeMaterialTypes().length > 0,
+  );
+
+  protected readonly canOpenCopyForm = computed(() =>
+      this.canCreateCopy() &&
+      this.canStartForm() &&
+      !this.locationsLoading() &&
+      !this.locationsError() &&
+      this.activeLocations().length > 0,
+  );
+
+  // Look up a material type name using its ID.
+  protected readonly materialTypeNames = computed(() => new Map<number, string>(this.apiMaterialTypes().map((type) => [type.id, type.name])),);
+
+  // Group physical copies once for both the detail table and catalogue counts.
+  protected readonly copiesByBook = computed(() => {
+    const groups = new Map<number, ApiBookCopy[]>();
+
+    for (const copy of this.apiBookCopies()) {
+      const copies = groups.get(copy.bookId) ?? [];
+      copies.push(copy);
+      groups.set(copy.bookId, copies);
+    }
+
+    return groups;
+  });
+
+  // Management users need to inspect all copy statuses.
+  protected readonly canViewAllCopyStatuses = computed(() => this.canManageBooks() ||
+    this.authService.hasPermission('LibraryInventoryAdjustments', 'view') ||
+    this.authService.hasPermission('LibraryBorrowings', 'view'),
+  );
+
+  // Filter only the selected book's dialog, keeping source data unchanged.
+  protected readonly visiblePhysicalCopies = computed(() => {
+    const book = this.viewingCopiesBook();
+    if (!book) return [];
+
+    const copies = this.copiesByBook().get(book.id) ?? [];
+
+    return this.canViewAllCopyStatuses() ? copies : copies.filter((copy) => copy.status === 'available');
+  });
+
+  // Include inactive locations so existing copies retain their recorded location.
+  protected readonly locationsById = computed(() => new Map(this.apiLocations().map((location) => [location.id, location])),);
+
+  // Group copy counts by the book they belong to.
+  protected readonly copyCounts = computed(() => {
+    const counts = new Map<number, { total: number; available: number }>();
+
+    for (const [bookId, copies] of this.copiesByBook()) {
+      counts.set(bookId, {
+        total: copies.length, available: copies.filter((copy) => copy.status === 'available').length,
+      });
+    }
+
+    return counts;
+  });
+
+  // Derive category options from the loaded books.
   protected readonly categories = computed(() => [
-    'All',
-    ...new Set(this.bookService.books().map((book) => book.category)),
+    'All', ...new Set(this.apiBooks().map((book) => book.category)),
   ]);
 
+  // Filter records without modifying the original API list.
   protected readonly filteredBooks = computed(() => {
     const query = this.searchText().trim().toLowerCase();
     const category = this.selectedCategory();
-    const availability = this.availabilityFilter();
 
-    return this.bookService.books().filter((book) => {
-      const matchesSearch =
-        !query ||
-        `${book.title} ${book.author} ${book.category} ${book.isbn}`
-          .toLowerCase()
-          .includes(query);
+    return this.apiBooks().filter((book) => {
+      const searchableText = `${book.title} ${book.author} ${book.category} ${book.isbn ?? ''}`.toLowerCase();
 
-      const matchesCategory =
-        category === 'All' || book.category === category;
-      const matchesAvailability =
-        availability === 'all' ||
-        (availability === 'available' && this.availableForReservation(book.id) > 0) ||
-        (availability === 'unavailable' && this.availableForReservation(book.id) === 0);
+      const matchesSearch = !query || searchableText.includes(query);
+      const matchesCategory = category === 'All' || book.category === category;
 
-      return matchesSearch && matchesCategory && matchesAvailability;
+      return matchesSearch && matchesCategory;
     });
   });
 
-  protected readonly sortOrder = signal<
-    'title-asc' | 'title-desc' | 'author-asc'
-  >('title-asc');
-
-  protected readonly viewMode = signal<'list' | 'grid'>('list');
-
+  // Sort a copy so the original list retains its order.
   protected readonly visibleBooks = computed(() => {
     const books = [...this.filteredBooks()];
     const order = this.sortOrder();
@@ -88,401 +216,497 @@ export class Books {
     });
   });
 
-  protected readonly bookMetrics = computed(() => {
-    const books = this.bookService.books();
-    const loans = this.borrowingService.borrowings();
-    const totalCopies = books.reduce(
-      (total, book) => total + book.totalCopies,
-      0,
-    );
-    const availableCopies = books.reduce(
-      (total, book) => total + book.availableCopies,
-      0,
-    );
-    const today = this.toDateString(new Date());
+  // Labels, requirements and backend limits for the shared text inputs.
+  protected readonly bookTextFields = [
+    { name: 'title', label: 'Title', required: true, maxLength: 300 },
+    { name: 'author', label: 'Author', required: true, maxLength: 200 },
+    { name: 'category', label: 'Category', required: true, maxLength: 100 },
+    { name: 'isbn', label: 'ISBN', required: false, maxLength: 20 },
+    { name: 'publisher', label: 'Publisher', required: false, maxLength: 200 },
+  ] as const;
 
-    return {
-      titleCount: books.length,
-      totalCopies,
-      availableCopies,
-      borrowedCopies: loans.filter((loan) => this.borrowingService.isActiveLoan(loan)).length,
-      overdueLoans: loans.filter(
-        (loan) => this.borrowingService.isActiveLoan(loan) && loan.dueAt < today,
-      ).length,
-    };
+  protected readonly bookNumberFields = [
+    {
+      name: 'publicationYear',
+      label: 'Publication year',
+      required: false,
+      step: 1,
+    },
+    {
+      name: 'replacementCost',
+      label: 'Replacement cost (RM)',
+      required: true,
+      step: 0.01,
+    },
+  ] as const;
+
+  protected readonly bookForm = form(this.bookDraft, (path) => {
+    // Use the same field definitions for rendering and validation.
+    for (const field of this.bookTextFields) {
+      maxLength(path[field.name], field.maxLength, {
+        message: `${field.label} must not exceed ${field.maxLength} characters.`,
+      });
+
+      if (field.required) {
+        required(path[field.name], { message: `${field.label} is required.` });
+
+        validate(path[field.name], ({ value }) =>
+          value() && !value().trim()
+            ? { kind: 'blank', message: `${field.label} cannot contain only spaces.` }
+            : null,
+        );
+      }
+    }
+
+    // Publication year is optional, but must be a valid whole year.
+    min(path.publicationYear, 1, { message: 'Publication year must be at least 1.' });
+
+    max(path.publicationYear, 9999, { message: 'Publication year must not exceed 9999.' });
+
+    validate(path.publicationYear, ({ value }) =>
+      value() !== null && !Number.isInteger(value())
+        ? { kind: 'integer', message: 'Enter a whole publication year.' }
+        : null,
+    );
+
+    // Zero is allowed; an empty replacement cost is not.
+    required(path.replacementCost, { message: 'Replacement cost is required.' });
+
+    min(path.replacementCost, 0, { message: 'Replacement cost cannot be negative.' });
+
+    max(path.replacementCost, 9999999999.99, {
+      message: 'Replacement cost exceeds the allowed amount.',
+    });
+
+    // Ensure the replacement cost has at most two decimal places.
+    validate(path.replacementCost, ({ value }) => {
+      const amount = value();
+      if (amount === null) return null;
+
+      return Number.isFinite(amount) && Math.round(amount * 100) / 100 === amount
+        ? null
+        : { kind: 'precision', message: 'Enter a valid amount with at most two decimal places.' };
+    });
+
+    // The selected material type must currently be active.
+    required(path.materialTypeId, { message: 'Select a material type.' });
+
+    validate(path.materialTypeId, ({ value }) => {
+      if (!value()) return null;
+
+      return this.activeMaterialTypes().some((type) => type.id === Number(value()))
+        ? null
+        : { kind: 'materialType', message: 'Select an active material type.' };
+    });
   });
 
-  protected readonly newTitle = signal('');
-  protected readonly newAuthor = signal('');
-  protected readonly newCategory = signal('');
-  protected readonly newIsbn = signal('');
-  protected readonly newPublisher = signal('');
-  protected readonly newPublicationYear = signal(new Date().getFullYear());
-  protected readonly newTotalCopies = signal(1);
-  protected readonly newAvailableCopies = signal(1);
-  protected readonly formError = signal('');
+  protected readonly copyForm = form(this.copyDraft, (path) => {
+    required(path.barcode, { message: 'Enter a barcode.' });
 
-  protected readonly showAddForm = signal(false);
-  protected readonly selectedBookId = signal<string | null>(null);
+    maxLength(path.barcode, 100, {
+      message: 'Barcode must not exceed 100 characters.',
+    });
 
-  protected readInput(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
+    validate(path.barcode, ({ value }) =>
+      value() && !value().trim()
+        ? { kind: 'blank', message: 'Barcode cannot contain only spaces.' }
+        : null,
+    );
+
+    required(path.locationId, { message: 'Select a location.' });
+
+    validate(path.locationId, ({ value }) => {
+      if (!value()) return null;
+
+      return this.activeLocations().some((location) => location.id === Number(value()))
+        ? null
+        : { kind: 'location', message: 'Select an active location.' };
+    });
+  });
+
+  constructor() {
+    afterNextRender(() => {
+      this.loadBookCopies();
+      this.loadMaterialTypes();
+      this.loadBooks();
+
+      // Location names are also needed when viewing physical copies.
+      this.loadLocations();
+    });
   }
 
-  protected setSortOrder(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
+  // Load the catalogue initially and refresh it after a successful save.
+  private loadBooks(): void {
+    this.booksLoading.set(true);
+    this.booksError.set('');
 
-    if (value === 'title-desc' || value === 'author-asc') {
-      this.sortOrder.set(value);
-    } else {
-      this.sortOrder.set('title-asc');
+    this.bookService
+      .getBooks()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          this.booksLoading.set(false);
+
+          if (!response.status || response.body === null) {
+            this.booksError.set(response.statusMsg || 'Unable to load books.');
+            return;
+          }
+          this.apiBooks.set(response.body);
+        },
+        error: () => {
+          this.booksLoading.set(false);
+          this.booksError.set('Unable to load books. Please refresh the page.');
+        },
+      });
+  }
+
+  // Load physical copies separately so books remain visible if this fails.
+  private loadBookCopies(): void {
+    this.copiesLoading.set(true);
+    this.copiesError.set('');
+    this.bookService
+      .getBookCopies()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          this.copiesLoading.set(false);
+
+          if (!response.status || response.body === null) {
+            this.copiesError.set(response.statusMsg || 'Unable to load copy counts.');
+            return;
+          }
+
+          this.apiBookCopies.set(response.body);
+        },
+        error: () => {
+          this.copiesLoading.set(false);
+          this.copiesError.set('Unable to load copy counts. Please try again.');
+        },
+      });
+  }
+
+  // Load material types without blocking the book catalogue.
+  private loadMaterialTypes(): void {
+    this.bookService
+      .getMaterialTypes()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          this.materialTypesLoading.set(false);
+
+          if (!response.status || response.body === null) {
+            this.materialTypesError.set(response.statusMsg || 'Unable to load material types.');
+            return;
+          }
+
+          this.apiMaterialTypes.set(response.body);
+        },
+        error: () => {
+          this.materialTypesLoading.set(false);
+          this.materialTypesError.set('Unable to load material types. Please try again.');
+        },
+      });
+  }
+
+  // Retrieve locations used when registering physical copies.
+  private loadLocations(): void {
+    this.locationsLoading.set(true);
+    this.locationsError.set('');
+
+    this.bookService.getLocations().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: (response) => {
+          this.locationsLoading.set(false);
+          if (!response.status || response.body === null) {
+            this.locationsError.set(response.statusMsg || 'Unable to load locations.');
+            return;
+          }
+
+          this.apiLocations.set(response.body);
+        },
+        error: () => {
+          this.locationsLoading.set(false);
+          this.locationsError.set('Unable to load locations. Please try again.');
+        },
+      });
+  }
+
+  protected openAddForm(): void {
+    if (!this.canOpenBookForm() || !this.canOpenBookForm()) return;
+
+    this.bookFormTrigger = this.addBookButton()?.nativeElement ?? null;
+    this.editingBookId.set(null);
+    this.bookForm().reset({ ...this.emptyBookDraft });
+    this.openBookForm();
+  }
+
+  protected openEditForm(book: ApiBook, trigger: HTMLButtonElement,): void {
+    if (!this.canOpenBookForm() || !this.canOpenBookForm()) return;
+
+    this.bookFormTrigger = trigger;
+    this.editingBookId.set(book.id);
+
+    // Populate the existing form with the selected book.
+    this.bookForm().reset({
+      title: book.title,
+      author: book.author,
+      category: book.category,
+      isbn: book.isbn ?? '',
+      publisher: book.publisher ?? '',
+      publicationYear: book.publicationYear,
+      replacementCost: book.replacementCost,
+      materialTypeId: String(book.materialTypeId),
+    });
+
+    this.openBookForm();
+  }
+
+  // Shared opening behavior for both modes.
+  private openBookForm(): void {
+    this.saveBookError.set('');
+    this.saveBookMessage.set('');
+    this.showBookForm.set(true);
+
+    afterNextRender(() => this.bookForm.title().focusBoundControl(), { injector: this.injector });
+  }
+
+  protected closeBookForm(): void {
+    if (this.savingBook()) return;
+
+    const trigger = this.bookFormTrigger;
+    this.bookFormTrigger = null;
+
+    this.showBookForm.set(false);
+    this.editingBookId.set(null);
+
+    afterNextRender(() => {
+      if (trigger?.isConnected) {
+        trigger.focus();
+      } else {
+        this.addBookButton()?.nativeElement.focus();
+      }
+    }, { injector: this.injector });
+  }
+
+  protected saveBook(event: Event): void {
+    event.preventDefault();
+
+    // Prevent repeated clicks while a request is running.
+    const allowed = this.editingBookId() === null ? this.canCreateBook() : this.canEditBook();
+
+    if (!allowed || this.savingBook()) return;
+
+    this.saveBookError.set('');
+    this.saveBookMessage.set('');
+
+    // Reveal errors even when the user has not visited every input.
+    this.bookForm().markAsTouched();
+
+    const draft = this.bookDraft();
+
+    if (this.bookForm().invalid() || draft.replacementCost === null) {
+      const fields = [
+        'title',
+        'author',
+        'category',
+        'isbn',
+        'publisher',
+        'publicationYear',
+        'replacementCost',
+        'materialTypeId',
+      ] as const;
+
+      const invalidField = fields.find((key) => this.bookForm[key]().invalid());
+
+      if (invalidField) {
+        this.bookForm[invalidField]().focusBoundControl();
+      }
+
+      this.saveBookError.set('Please correct the highlighted fields.');
+      return;
     }
+
+    // Convert form values into the backend's expected request.
+    const request: CreateBookRequest = {
+      title: draft.title.trim(),
+      author: draft.author.trim(),
+      category: draft.category.trim(),
+      isbn: draft.isbn.trim() || null,
+      publisher: draft.publisher.trim() || null,
+      publicationYear: draft.publicationYear,
+      replacementCost: draft.replacementCost,
+      materialTypeId: Number(draft.materialTypeId),
+    };
+
+    this.savingBook.set(true);
+
+    const editingId = this.editingBookId();
+
+    // Both endpoints return SaveBookResponse.
+    const saveRequest =
+      editingId === null
+        ? this.bookService.createBook(request)
+        : this.bookService.updateBook({ ...request, id: editingId });
+
+    saveRequest.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (response) => {
+        this.savingBook.set(false);
+
+        if (!response.status) {
+          this.saveBookError.set(response.statusMsg || 'Unable to save the book.');
+          return;
+        }
+
+        this.saveBookMessage.set(response.statusMsg || 'Book details saved successfully.');
+
+        this.bookForm().reset({ ...this.emptyBookDraft });
+        this.closeBookForm();
+
+        // Clear filters so they do not hide the newly created title.
+        this.searchText.set('');
+        this.selectedCategory.set('All');
+        this.loadBooks();
+      },
+      error: () => {
+        this.savingBook.set(false);
+        this.saveBookError.set('Unable to save the book. Check your connection and permissions.');
+      },
+    });
+  }
+
+  // Open the floating copy list after its content renders.
+  protected openCopyDetails(book: ApiBook, trigger: HTMLButtonElement): void {
+    this.copyDetailsTrigger = trigger;
+    this.viewingCopiesBook.set(book);
+
+    afterNextRender(() => {
+      this.copyDetailsDialog()?.nativeElement.showModal();
+    }, { injector: this.injector });
+  }
+
+// Restore keyboard focus after Close or Escape.
+protected closeCopyDetails(): void {
+  this.viewingCopiesBook.set(null);
+
+  const trigger = this.copyDetailsTrigger;
+  this.copyDetailsTrigger = null;
+
+  if (trigger?.isConnected) {
+    trigger.focus();
+  } else {
+    this.addBookButton()?.nativeElement.focus();
+  }
+}
+
+  protected openCopyForm(book: ApiBook, trigger: HTMLButtonElement): void {
+    if (!this.canOpenCopyForm()) return;
+
+    this.copyFormTrigger = trigger;
+    this.copyForm().reset({ barcode: '', locationId: '' });
+    this.copyError.set('');
+    this.copyMessage.set('');
+    this.copyBook.set(book);
+
+    afterNextRender(() => this.copyForm.barcode().focusBoundControl(), { injector: this.injector });
+  }
+
+  protected closeCopyForm(): void {
+    if (this.savingCopy()) return;
+
+    const trigger = this.copyFormTrigger;
+    this.copyBook.set(null);
+    this.copyFormTrigger = null;
+
+    afterNextRender(
+      () => {
+        if (trigger?.isConnected) {
+          trigger.focus();
+        } else {
+          this.addBookButton()?.nativeElement.focus();
+        }
+      },
+      { injector: this.injector },
+    );
+  }
+
+  protected saveCopy(event: Event): void {
+    event.preventDefault();
+
+    const book = this.copyBook();
+    if (!book || !this.canCreateCopy() || this.savingCopy()) return;
+
+    this.copyError.set('');
+    this.copyForm().markAsTouched();
+
+    if (this.copyForm().invalid()) {
+      if (this.copyForm.barcode().invalid()) {
+        this.copyForm.barcode().focusBoundControl();
+      } else {
+        this.copyForm.locationId().focusBoundControl();
+      }
+
+      this.copyError.set('Please correct the highlighted fields.');
+      return;
+    }
+
+    const draft = this.copyDraft();
+
+    const request: CreateBookCopyRequest = {
+      bookId: book.id,
+      barcode: draft.barcode.trim(),
+      locationId: Number(draft.locationId),
+    };
+
+    this.savingCopy.set(true);
+
+    this.bookService
+      .createBookCopy(request)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (response) => {
+          this.savingCopy.set(false);
+
+          if (!response.status) {
+            this.copyError.set(response.statusMsg || 'Unable to create the copy.');
+            return;
+          }
+
+          this.copyMessage.set(
+            `${book.title}: ${response.statusMsg || 'Book copy created successfully.'}`,
+          );
+
+          this.closeCopyForm();
+          this.loadBookCopies();
+        },
+
+        error: () => {
+          this.savingCopy.set(false);
+          this.copyError.set('Unable to save the copy. Check your connection and permissions.');
+        },
+      });
   }
 
   protected setSearchText(event: Event): void {
     const target = event.target;
-    if (target instanceof HTMLInputElement) this.searchText.set(target.value);
+
+    if (target instanceof HTMLInputElement) {
+      this.searchText.set(target.value);
+    }
   }
 
   protected setSelectedCategory(event: Event): void {
     const target = event.target;
-    if (target instanceof HTMLSelectElement) this.selectedCategory.set(target.value);
+
+    if (target instanceof HTMLSelectElement) {
+      this.selectedCategory.set(target.value);
+    }
   }
 
-  protected setAvailabilityFilter(event: Event): void {
+  protected setSortOrder(event: Event): void {
     const target = event.target;
     if (!(target instanceof HTMLSelectElement)) return;
+
     const value = target.value;
-    this.availabilityFilter.set(
-      value === 'available' || value === 'unavailable' ? value : 'all',
-    );
+
+    this.sortOrder.set(value === 'title-desc' || value === 'author-asc' ? value : 'title-asc');
   }
-
-  protected openAddForm(): void {
-    if (!this.canManageBooks()) return;
-
-    this.resetForm();
-    this.showAddForm.set(true);
-  }
-
-  protected closeAddForm(): void {
-    if (!this.canManageBooks()) return;
-
-    this.showAddForm.set(false);
-    this.resetForm();
-  }
-
-  protected editBook(book: Book): void {
-    if (!this.canManageBooks()) return;
-
-    this.selectedBookId.set(book.id);
-    this.newTitle.set(book.title);
-    this.newAuthor.set(book.author);
-    this.newCategory.set(book.category);
-    this.newIsbn.set(book.isbn);
-    this.newPublisher.set(book.publisher);
-    this.newPublicationYear.set(book.publicationYear);
-    this.newTotalCopies.set(book.totalCopies);
-    this.newAvailableCopies.set(book.availableCopies);
-    this.formError.set('');
-    this.showAddForm.set(true);
-    this.newReplacementPrice.set(book.replacementCost);
-    this.newDescription.set(book.description ?? '');
-    this.newCoverUrl.set(book.coverUrl ?? '');
-  }
-
-  protected saveBook(): void {
-    if (!this.canManageBooks()) return;
-
-    const title = this.newTitle().trim();
-    const author = this.newAuthor().trim();
-    const category = this.newCategory().trim() || 'Uncategorized';
-    const isbn = this.newIsbn().trim();
-    const publisher = this.newPublisher().trim();
-    const publicationYear = this.newPublicationYear();
-    const totalCopies = this.newTotalCopies();
-    const availableCopies = this.newAvailableCopies();
-    const selectedId = this.selectedBookId();
-    const replacementCost = this.newReplacementPrice();
-    const description = this.newDescription().trim();
-    const coverUrl = this.newCoverUrl().trim();
-
-    if (
-      !title ||
-      !author ||
-      !isbn ||
-      !publisher ||
-      !Number.isInteger(publicationYear) ||
-      publicationYear < 1000 ||
-      publicationYear > 2100 ||
-      !Number.isInteger(totalCopies) ||
-      totalCopies < 1 ||
-      !Number.isInteger(availableCopies) ||
-      availableCopies < 0 ||
-      !Number.isFinite(replacementCost) || 
-      replacementCost < 0
-    ) {
-      this.formError.set('Please enter valid information in all required fields.');
-      return;
-    }
-
-    const activeLoansForBook = selectedId
-      ? this.borrowingService
-          .borrowings()
-          .filter(
-            (loan) =>
-              loan.bookId === selectedId && this.borrowingService.isActiveLoan(loan),
-          ).length
-      : 0;
-
-    if (availableCopies + activeLoansForBook > totalCopies) {
-      this.formError.set(
-        `Total copies must cover the available copies and ${activeLoansForBook} active loan(s).`,
-      );
-      return;
-    }
-
-    this.formError.set('');
-
-    this.bookService.books.update((books) => {
-      if (selectedId) {
-        return books.map((book) =>
-          book.id === selectedId
-            ? {
-                ...book,
-                title,
-                author,
-                category,
-                isbn,
-                publisher,
-                publicationYear,
-                replacementCost,
-                description,
-                coverUrl,
-              }
-            : book,
-        );
-      }
-
-      const highestNumber = books.reduce((highest, book) => {
-        const match = /^BK-(\d+)$/.exec(book.id);
-        return match ? Math.max(highest, Number(match[1])) : highest;
-      }, 0);
-
-      return [
-        ...books,
-        {
-          id: `BK-${String(highestNumber + 1).padStart(3, '0')}`,
-          isbn,
-          title,
-          author,
-          category,
-          publisher,
-          publicationYear,
-          replacementCost,
-          description,
-          coverUrl,
-          totalCopies,
-          availableCopies,
-        },
-      ];
-    });
-
-    this.closeAddForm();
-    this.searchText.set('');
-    this.selectedCategory.set('All');
-  }
-
-  private resetForm(): void {
-    this.selectedBookId.set(null);
-    this.newTitle.set('');
-    this.newAuthor.set('');
-    this.newCategory.set('');
-    this.newIsbn.set('');
-    this.newPublisher.set('');
-    this.newPublicationYear.set(new Date().getFullYear());
-    this.newTotalCopies.set(1);
-    this.newAvailableCopies.set(1);
-    this.formError.set('');
-    this.newReplacementPrice.set(0);
-    this.newDescription.set('');
-    this.newCoverUrl.set('');
-  }
-
-  protected deleteBook(book: Book): void {
-    if (!this.canManageBooks()) return;
-
-    const hasLoanHistory = this.borrowingService
-      .borrowings()
-      .some((loan) => loan.bookId === book.id);
-
-    if (hasLoanHistory) {
-      window.alert(
-        `${book.title} has loan records. Keep it in the catalog so past history still shows correctly.`,
-      );
-      return;
-    }
-
-    const confirmed = window.confirm(
-      `Remove "${book.title}" from the collection?`,
-    );
-
-    if (!confirmed) return;
-
-    this.bookService.books.update((books) =>
-      books.filter((item) => item.id !== book.id),
-    );
-  }
-
-  protected availableForReservation(bookId: string): number {
-    const book = this.bookService.books().find((item) => item.id === bookId);
-    if (!book) return 0;
-
-    const readyHolds = this.reservationService
-      .reservations()
-      .filter(
-        (item) => item.bookId === bookId && item.status === 'ready',
-      ).length;
-
-    return Math.max(0, book.availableCopies - readyHolds);
-  }
-
-  protected memberReservationStatus(
-    bookId: string,
-  ): 'waiting' | 'ready' | null {
-    const memberId = this.authService.currentUser()?.memberId;
-    if (!memberId) return null;
-
-    const reservation = this.reservationService.reservations().find(
-      (item) =>
-        item.memberId === memberId &&
-        item.bookId === bookId &&
-        (item.status === 'waiting' || item.status === 'ready'),
-    );
-
-    if (reservation?.status === 'waiting') return 'waiting';
-    if (reservation?.status === 'ready') return 'ready';
-    return null;
-  }
-
-  protected reserveBook(bookId: string): void {
-    const memberId = this.authService.currentUser()?.memberId;
-
-    if (!this.isMember() || !memberId) {
-      this.reservationError.set(
-        'Sign in with a member account to reserve a book.',
-      );
-      this.reservationSuccess.set('');
-      return;
-    }
-
-    const error = this.reservationService.requestReservation(
-      memberId,
-      bookId,
-    );
-
-    this.reservationError.set(error ?? '');
-    this.reservationSuccess.set(
-      error ? '' : 'Your reservation request has been added to the queue.',
-    );
-  }
-
-  private toDateString(date: Date): string {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-
-    return `${year}-${month}-${day}`;
-  }
-
-  protected readonly newReplacementPrice = signal(0);
-
-  protected readonly stockAdjustmentBookId = signal<string | null>(null);
-
-  protected readonly adjustmentReason =
-    signal<Exclude<InventoryAdjustmentReason, 'borrower-lost'>>('purchase');
-
-  protected readonly adjustmentQuantity = signal(1);
-  protected readonly adjustmentNote = signal('');
-  protected readonly adjustmentError = signal('');
-  protected readonly adjustmentFeedback = signal('');
-
-  protected readonly inventoryAdjustments = computed(() =>
-    [...this.inventoryService.adjustments()].sort((a, b) =>
-      b.adjustedAt.localeCompare(a.adjustedAt),
-    ),
-  );
-
-  protected openStockAdjustment(bookId: string): void {
-    if (!this.canManageBooks()) return;
-
-    this.stockAdjustmentBookId.set(bookId);
-    this.adjustmentReason.set('purchase');
-    this.adjustmentQuantity.set(1);
-    this.adjustmentNote.set('');
-    this.adjustmentError.set('');
-    this.adjustmentFeedback.set('');
-  }
-
-  protected closeStockAdjustment(): void {
-    this.stockAdjustmentBookId.set(null);
-    this.adjustmentError.set('');
-  }
-
-  protected setAdjustmentReason(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value;
-
-    if (
-      value === 'purchase' ||
-      value === 'donation' ||
-      value === 'missing' ||
-      value === 'damaged'
-    ) {
-      this.adjustmentReason.set(value);
-    }
-  }
-
-  protected recordStockAdjustment(): void {
-    if (!this.canManageBooks()) return;
-
-    const bookId = this.stockAdjustmentBookId();
-    if (!bookId) return;
-
-    const error = this.inventoryService.recordAdjustment({
-      bookId,
-      reason: this.adjustmentReason(),
-      quantity: this.adjustmentQuantity(),
-      note: this.adjustmentNote(),
-    });
-
-    if (error) {
-      this.adjustmentError.set(error);
-      return;
-    }
-
-    this.adjustmentFeedback.set('Stock adjustment recorded.');
-    this.closeStockAdjustment();
-  }
-
-  protected bookTitle(bookId: string): string {
-    return this.bookService.books().find((book) => book.id === bookId)?.title
-      ?? 'Unknown book';
-  }
-
-  protected adjustmentReasonLabel(reason: InventoryAdjustmentReason): string {
-    const labels: Record<InventoryAdjustmentReason, string> = {
-      purchase: 'Purchase',
-      donation: 'Donation',
-      missing: 'Missing in library',
-      damaged: 'Damaged',
-      'borrower-lost': 'Lost by borrower',
-      'repair-completed': 'Repair completed',
-    };
-
-    return labels[reason];
-  }
-
-  protected readonly newDescription = signal('');
-  protected readonly newCoverUrl = signal('');
-
 }
